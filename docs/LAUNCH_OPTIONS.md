@@ -38,7 +38,7 @@ it:
 A game that needs none of this gets none of it. So leaving the line in place
 costs nothing.
 
-It knows 29 titles by their Steam appid. A game it does not know still gets
+It knows 30 titles by their Steam appid. A game it does not know still gets
 the daemon. That is all the UDP-telemetry games need. (UDP is a simple
 network protocol. The game sends packets to a port.) You can also describe
 the game yourself (see [Teaching it a new game](#teaching-it-a-new-game)).
@@ -367,7 +367,7 @@ program on another machine. Reading it takes a Windows process in the same
 prefix. That is the whole reason this mechanism exists.
 
 Games that broadcast telemetry over **UDP** instead (Automobilista 2, the F1
-titles, the Codemasters rally games, BeamNG) need none of this. Point the
+titles, the Codemasters rally games, BeamNG, Forza Horizon) need none of this. Point the
 game's own telemetry setting at `127.0.0.1`. Then read it from Linux
 directly.
 
@@ -468,13 +468,13 @@ reads. The native FFB and SDK TrueForce paths are unaffected.
 logi-wheel --launch-plan --list
 ```
 
-This prints all 30 titles the registry knows. For each, it shows the name to
+This prints all 31 titles the registry knows. For each, it shows the name to
 pass to `--game`, the Steam appid, and what the title resolves to **on the
 wheel you have attached**. The same command with an appid instead of
 `--list` shows one game's answer. That is what `logi-launch` itself asks
 for.
 
-Titles that do not run on Linux at all (the Forza games, Gran Turismo 7) say
+Titles that do not run on Linux at all (Forza Motorsport, Gran Turismo 7) say
 so and get no recipe. Advice nobody can test is not offered.
 
 ## Naming a game it does not recognise
@@ -538,7 +538,7 @@ nothing ambiguous to resolve, and nothing to pass.
 
 ## Teaching it a new game
 
-`logi-launch` knows 29 titles by Steam appid. For anything else, or to
+`logi-launch` knows 30 titles by Steam appid. For anything else, or to
 override what it decides, write a line in
 `~/.config/logi-wheel/games.conf`:
 

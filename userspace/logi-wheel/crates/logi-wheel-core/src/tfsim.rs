@@ -96,8 +96,10 @@ pub struct Effect {
     /// [`fed`](Effect::fed) alone is too coarse to be honest. Most games send
     /// only engine speed, redline, throttle and road speed; the gear, the
     /// pedals and the ABS and traction lamps come from OutGauge, which among
-    /// the games here means BeamNG. So a layer can be genuinely implemented
-    /// and genuinely fed, and still do nothing at all in the game the person
+    /// the games here means BeamNG; Forza Horizon's Data Out adds the gear,
+    /// wheel slip and the road surface, and no lamps. So a layer can be
+    /// genuinely implemented and genuinely fed, and still do nothing at all
+    /// in the game the person
     /// reading the slider actually plays. Saying which is the difference
     /// between a control and a puzzle.
     pub note: &'static str,
@@ -139,7 +141,7 @@ pub const EFFECTS: &[Effect] = &[
         blurb: "A thump through the drivetrain as the gear changes.",
         default_gain: 60,
         fed: true,
-        note: "Only BeamNG sends this today; silent in the other games.",
+        note: "Only BeamNG and Forza Horizon send this today; silent in the other games.",
     },
     Effect {
         key: "abs",
@@ -155,15 +157,15 @@ pub const EFFECTS: &[Effect] = &[
         blurb: "A buzz as the driven wheels start to let go.",
         default_gain: 50,
         fed: true,
-        note: "Only BeamNG sends this today; silent in the other games.",
+        note: "Only BeamNG and Forza Horizon send this today; silent in the other games.",
     },
     Effect {
         key: "road_bumps",
         label: "Road surface",
         blurb: "Texture from the road, rising with speed.",
         default_gain: 40,
-        fed: false,
-        note: "No game we read sends this yet, so it stays silent.",
+        fed: true,
+        note: "Only Forza Horizon sends this today; silent in the other games.",
     },
     Effect {
         key: "airborne",
@@ -625,7 +627,7 @@ fn daemon_recognises(key: &str, raw: &str) -> bool {
         "leds.shift_flash_rate" => {
             raw.trim().parse::<u8>().is_ok_and(|v| SHIFT_FLASH_RATE_RANGE.contains(&v))
         }
-        "port.codemasters" | "port.pcars" | "port.beamng" | "port.relay" => {
+        "port.codemasters" | "port.pcars" | "port.beamng" | "port.forza" | "port.relay" => {
             raw.parse::<u16>().is_ok()
         }
         _ => {
@@ -822,7 +824,8 @@ pub fn set_game_intensity_in(path: &Path, id: &str, intensity: u8) -> Result<(),
 /// documented in tf-sim's own `--help` (`dirt-rally-2` and the `codemasters`
 /// family from the Codemasters classic parser, `ams2-pcars2` from the
 /// Project CARS 2 / Automobilista 2 parser, `f1` from the modern F1 parser,
-/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser). A
+/// `beamng` from the OutGauge parser, `ea-wrc` from the WRC parser,
+/// `forza-horizon` from the Forza Horizon Data Out parser). A
 /// front-end's live per-game cell must key off one of these: `game.<id>.*`
 /// for anything else is a key the daemon would never read. Mirrored here
 /// because the front-ends cannot link the tf-sim crate (a GPL-2.0-only /
@@ -835,6 +838,7 @@ pub const DAEMON_GAME_IDS: &[&str] = &[
     "f1",
     "beamng",
     "ea-wrc",
+    "forza-horizon",
     // Shared-memory and plugin sources, each carrying its own id on the
     // relay wire so a truck sim and a GT car do not share one intensity.
     // `relay` remains the fallback for a sender this build does not know.
@@ -859,7 +863,9 @@ pub const DAEMON_GAME_IDS: &[&str] = &[
 /// `codemasters` family id: its packets are not the DR2 signature, so the
 /// daemon's classic parser reports the family id for it. The four modern F1
 /// titles (F1 22-25) all speak the same versioned format, so each maps to
-/// the one `f1` id.
+/// the one `f1` id. Forza Horizon 5 and 6 send the same Data Out packet, so
+/// they share `forza-horizon`; Forza Motorsport sends a different one and
+/// maps to nothing.
 pub fn game_id_for_title(title: &str) -> Option<&'static str> {
     match title.trim().to_lowercase().as_str() {
         "dirt rally 2.0" => Some("dirt-rally-2"),
@@ -868,6 +874,7 @@ pub fn game_id_for_title(title: &str) -> Option<&'static str> {
         "beamng.drive" => Some("beamng"),
         "f1 22" | "f1 23" | "f1 24" | "f1 25" => Some("f1"),
         "ea sports wrc" | "ea sports™ wrc" => Some("ea-wrc"),
+        "forza horizon 5" | "forza horizon 6" => Some("forza-horizon"),
         _ => None,
     }
 }
@@ -1101,7 +1108,8 @@ mod tests {
                 "{FILE_HEADER}\n\
                  enabled=1\nintensity=30\npitch=35\ncylinders=8\nwheel=dd\n\
                  leds=1\neffects=0\neffect_engine=90\n\
-                 port.codemasters=20777\nport.pcars=5606\nport.beamng=4444\nport.relay=20780\n\
+                 port.codemasters=20777\nport.pcars=5606\nport.beamng=4444\nport.forza=20778\n\
+                 port.relay=20780\n\
                  g923.ffb_invert=1\ngame.f1.enabled=0\ngame.f1.intensity=70\n"
             ),
         )
@@ -1250,6 +1258,13 @@ mod tests {
         assert_eq!(game_id_for_title("F1 24"), Some("f1"));
         assert_eq!(game_id_for_title("F1 22"), Some("f1"), "every modern F1 shares one id");
         assert_eq!(game_id_for_title("EA SPORTS WRC"), Some("ea-wrc"), "Steam's casing");
+        assert_eq!(game_id_for_title("Forza Horizon 6"), Some("forza-horizon"));
+        assert_eq!(game_id_for_title("Forza Horizon 5"), Some("forza-horizon"), "same packet");
+        assert_eq!(
+            game_id_for_title("Forza Motorsport (2023)"),
+            None,
+            "Motorsport's packet is a different length and is not parsed"
+        );
         assert_eq!(game_id_for_title("DiRT Rally"), None, "predecessor never matches");
         assert_eq!(game_id_for_title("F1 2021"), None, "the legacy-format titles never match");
         assert_eq!(game_id_for_title("Le Mans Ultimate"), None);
@@ -1257,7 +1272,7 @@ mod tests {
         // Every id the mapping can produce must be one the daemon reads.
         for title in [
             "Dirt Rally 2.0", "DiRT 4", "Automobilista 2", "Project CARS 2", "BeamNG.drive",
-            "F1 24", "EA SPORTS WRC",
+            "F1 24", "EA SPORTS WRC", "Forza Horizon 5", "Forza Horizon 6",
         ] {
             let id = game_id_for_title(title).unwrap();
             assert!(DAEMON_GAME_IDS.contains(&id), "{title} maps to unknown id {id}");

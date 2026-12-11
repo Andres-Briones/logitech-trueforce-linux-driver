@@ -5,6 +5,27 @@ changes to the sysfs surface, minor versions add supported wheels or
 new attributes, patch versions are bug fixes and documentation. Pre-1.0
 the contract is "it works on RS50 and G Pro as listed here".
 
+## Unreleased
+
+**Simulated TrueForce for Forza Horizon 5 and 6.** `logi-tf-sim` now reads
+Forza Horizon's Data Out telemetry, so these games get engine haptics and
+rev lights like the other supported titles. In the game, open Settings,
+then HUD and Gameplay, turn Data Out on, and set the IP address to
+`127.0.0.1` and the port to `20778`. Forza has no default port, so that
+number is the daemon's own; change it with `port.forza=` in `tf-sim.conf`
+if something else on your machine already uses it.
+
+Data Out also carries the gear, wheel slip and the road surface, so gear
+shifts, traction loss and, for the first time in any game, the road
+surface layer have a source here. It has no pit limiter, ABS lamp, impact
+or DRS, so those layers stay silent.
+
+This is written from the packet layout Forza publishes for Horizon 6 and
+has not yet been driven on a wheel by the project. Reports are welcome,
+in particular on how strong the road surface and traction layers feel,
+since Forza does not document a range for either value. Forza Motorsport
+sends a different packet and is not read.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to

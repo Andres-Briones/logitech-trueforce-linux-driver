@@ -29,7 +29,7 @@ use crate::leds::RevLeds;
 use crate::effects::Mixer;
 use crate::telemetry::Telemetry;
 use crate::tf::TfStream;
-use crate::{beamng, codemasters, f1, g923, pcars, relay, wrc};
+use crate::{beamng, codemasters, f1, forza, g923, pcars, relay, wrc};
 
 /// Stop the stream after this much telemetry silence (spec safety rail).
 pub const SILENCE_TIMEOUT_MS: u64 = 500;
@@ -594,7 +594,7 @@ fn bind(port: u16) -> Result<UdpSocket> {
 ///
 /// `None` only when the relay port and every fan-out port behind it are
 /// taken, which means more readers than the fan-out was built for. That is
-/// still not fatal here: this daemon has four other telemetry sockets and a
+/// still not fatal here: this daemon has five other telemetry sockets and a
 /// wheel to drive, so a UDP-telemetry game keeps its simulated TrueForce
 /// and only the shared-memory titles go quiet.
 fn open_relay(port: u16) -> Option<relay::RelayListener> {
@@ -726,6 +726,7 @@ pub fn run(cfg: &Config) -> Result<()> {
     let cm_sock = bind(cfg.codemasters_port)?;
     let pc_sock = bind(cfg.pcars_port)?;
     let bn_sock = bind(cfg.beamng_port)?;
+    let fz_sock = bind(cfg.forza_port)?;
     let mut relay_sock = open_relay(cfg.relay_port);
     let mut producers = Producers::default();
     // TrueForce a game produced itself, captured from its SDK calls by the
@@ -756,10 +757,12 @@ pub fn run(cfg: &Config) -> Result<()> {
 
     eprintln!(
         "logi-tf-sim: listening (codemasters/F1/WRC on udp/{}, pcars2/ams2 on udp/{}, \
-         beamng on udp/{}, shared-memory relay on {}, captured TrueForce on udp/{})",
+         beamng on udp/{}, forza horizon on udp/{}, shared-memory relay on {}, \
+         captured TrueForce on udp/{})",
         cfg.codemasters_port,
         cfg.pcars_port,
         cfg.beamng_port,
+        cfg.forza_port,
         // The line is the daemon's own account of what it is doing, so it
         // must not claim a socket the bind above lost, and it names the
         // fan-out port when that is where the datagrams are arriving.
@@ -782,9 +785,9 @@ pub fn run(cfg: &Config) -> Result<()> {
         // Rebuilt per iteration rather than once: the relay listener can
         // swap its socket underneath us when it is promoted from a fan-out
         // port to the relay port, and a poll set built at startup would
-        // then be watching a closed file descriptor. Five borrows is not a
+        // then be watching a closed file descriptor. Six borrows is not a
         // cost worth caching against that.
-        let mut polled = vec![&cm_sock, &pc_sock, &bn_sock, &tf_sock];
+        let mut polled = vec![&cm_sock, &pc_sock, &bn_sock, &fz_sock, &tf_sock];
         polled.extend(relay_sock.as_ref().map(|l| l.socket()));
         poll_sockets(&polled);
         drop(polled);
@@ -798,6 +801,7 @@ pub fn run(cfg: &Config) -> Result<()> {
         drain(&cm_sock, &mut buf, |p| decoders.parse_codemasters_port(p), &mut latest);
         drain(&pc_sock, &mut buf, pcars::parse, &mut latest);
         drain(&bn_sock, &mut buf, |p| decoders.beamng.parse(p), &mut latest);
+        drain(&fz_sock, &mut buf, forza::parse, &mut latest);
         if let Some(listener) = &relay_sock {
             listener.drain(&mut buf, |pkt, peer| {
                 if let Some(sample) = relay::parse(pkt) {

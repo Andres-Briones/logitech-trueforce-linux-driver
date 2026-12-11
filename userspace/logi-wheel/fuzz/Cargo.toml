@@ -55,6 +55,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "forza_parse"
+path = "fuzz_targets/forza_parse.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "f1_parse"
 path = "fuzz_targets/f1_parse.rs"
 test = false

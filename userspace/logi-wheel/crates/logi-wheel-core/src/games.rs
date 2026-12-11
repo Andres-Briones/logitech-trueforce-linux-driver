@@ -224,6 +224,7 @@ pub const STEAM_APPIDS: &[(&str, u32)] = &[
     ("GRID Legends", 1307710),
     ("Forza Motorsport (2023)", 2440510),
     ("Forza Horizon 5", 1551360),
+    ("Forza Horizon 6", 2483190),
     ("Dakar Desert Rally", 1839940),
     ("Rennsport", 2077750),
     // Deliberately absent, because they are not on Steam at all: Richard
@@ -968,9 +969,25 @@ pub const GAMES: &[GameCompat] = &[
         linux: Linux::Proton,
         ffb: Ffb::NativeEvdev,
         native_trueforce: Support::No,
-        simulated_tf: SimTf::No,
-        setup: "Plain force feedback.",
+        // Data Out, the same 324-byte packet Horizon 6 documents. The
+        // decoder is written from that published layout and has not been
+        // run against either game here.
+        simulated_tf: SimTf::LiveNow("forza-horizon"),
+        setup: "Plain force feedback. For simulated TrueForce, turn Data Out on under Settings, HUD and Gameplay. Send it to 127.0.0.1:20778. Set the launch options to `logi-launch %command%`. logi-launch starts logi-tf-sim for you.",
         confidence: Confidence::Documented,
+    },
+    GameCompat {
+        // Not first-party tested. The Data Out layout is the vendor's own
+        // ("Forza Horizon 6 Data Out Documentation"); that the game runs
+        // under Proton, and that the decoder matches what it really sends,
+        // rest on reports, hence Expected.
+        name: "Forza Horizon 6",
+        linux: Linux::Proton,
+        ffb: Ffb::NativeEvdev,
+        native_trueforce: Support::No,
+        simulated_tf: SimTf::LiveNow("forza-horizon"),
+        setup: "Plain force feedback. For simulated TrueForce, turn Data Out on under Settings, HUD and Gameplay. Send it to 127.0.0.1:20778. Set the launch options to `logi-launch %command%`. logi-launch starts logi-tf-sim for you.",
+        confidence: Confidence::Expected,
     },
     GameCompat {
         name: "Gran Turismo 7",
@@ -1766,6 +1783,10 @@ mod tests {
             ("BeamNG.drive", "beamng"),
             ("EA Sports F1 (F1 22-25)", "f1"),
             ("EA Sports WRC", "ea-wrc"),
+            // One fixed Data Out packet across the Horizon titles, on a
+            // port of the daemon's own because Forza has no default.
+            ("Forza Horizon 5", "forza-horizon"),
+            ("Forza Horizon 6", "forza-horizon"),
             // Plugin sources: no UDP of their own, so a plugin inside the
             // game speaks the relay format instead. Live in the same sense,
             // and gated by the same per-game switches.

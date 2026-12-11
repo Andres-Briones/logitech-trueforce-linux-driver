@@ -2945,7 +2945,7 @@ mod tests {
             .filter(|r| !r.fed)
             .map(|r| r.key.to_string())
             .collect();
-        assert_eq!(unfed, ["road_bumps", "airborne", "collision", "drs"]);
+        assert_eq!(unfed, ["airborne", "collision", "drs"]);
     }
 
     #[test]
@@ -2953,7 +2953,8 @@ mod tests {
         // Being fed by *something* is not the same as working in the game
         // you play. Most games send engine speed, redline, throttle and road
         // speed and nothing else; the gear, the pedals and the ABS and
-        // traction lamps come from OutGauge, which here means BeamNG. Only
+        // traction lamps come from OutGauge, which here means BeamNG, and
+        // the road surface comes from Forza Horizon's Data Out alone. Only
         // the two layers that work everywhere may go without a note.
         let quiet: Vec<String> = setup_effects(&tfsim::Config::default())
             .iter()
@@ -2973,7 +2974,7 @@ mod tests {
             // the reader nothing they can act on.
             let n = row.note.to_string();
             assert!(
-                n.contains("BeamNG") || n.contains("No game"),
+                n.contains("BeamNG") || n.contains("Forza") || n.contains("No game"),
                 "{}'s note names no source: {n}",
                 row.key
             );

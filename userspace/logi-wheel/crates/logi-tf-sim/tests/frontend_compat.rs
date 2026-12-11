@@ -69,6 +69,7 @@ fn full_config() -> Config {
         codemasters_port: 30500,
         pcars_port: 5607,
         beamng_port: 4445,
+        forza_port: 20779,
         relay_port: 20780,
         g923_stream_without_ffb_mirror: false,
         follow_game_gain: true,

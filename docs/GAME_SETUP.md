@@ -79,7 +79,8 @@ Without it, the line replaces the game instead of wrapping it.
 | EA Sports F1 (F1 22-25) * | Proton | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
 | EA Sports WRC | Proton | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
 | Euro Truck Simulator 2 * | Native Linux | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
-| Forza Horizon 5 | Proton | Native FFB | Nothing to do | Nothing to do |
+| Forza Horizon 5 | Proton | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
+| Forza Horizon 6 * | Proton | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
 | Forza Motorsport (2023) | Not on Linux | Not on Linux | - | - |
 | Gran Turismo 7 | Not on Linux | Not on Linux | - | - |
 | GRID (2019) | Proton | Native FFB | Turn on simulated TrueForce | Turn on simulated TrueForce |
@@ -140,7 +141,8 @@ the app's Setup page afterwards.
 | EA Sports F1 (F1 22-25) | supported today |
 | EA Sports WRC | supported today |
 | Euro Truck Simulator 2 | supported today |
-| Forza Horizon 5 | no usable telemetry |
+| Forza Horizon 5 | supported today |
+| Forza Horizon 6 | supported today |
 | GRID (2019) | supported today |
 | GRID Legends | supported today |
 | iRacing | supported today |
@@ -166,5 +168,5 @@ the app's Setup page afterwards.
 
 - **verified** (4 titles): confirmed end to end by this project
 - **documented** (16 titles): documented by the vendor or a reliable community source
-- **expected** (7 titles): expected to work, not confirmed
+- **expected** (8 titles): expected to work, not confirmed
 - **unknown** (3 titles): genuinely unknown

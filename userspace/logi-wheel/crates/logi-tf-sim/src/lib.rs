@@ -3,13 +3,14 @@
 //!
 //! `logi-tf-sim` listens passively for game UDP telemetry (the Codemasters/EA
 //! float array, modern F1, and EA Sports WRC all share port 20777; Project
-//! CARS 2 / Automobilista 2 on port 5606; BeamNG OutGauge on port 4444),
+//! CARS 2 / Automobilista 2 on port 5606; BeamNG OutGauge on port 4444; Forza
+//! Horizon Data Out on port 20778),
 //! synthesizes an engine-note sample stream from rpm and throttle, and plays
 //! it through the wheel's real TrueForce audio path via the in-repo
 //! libtrueforce C library.
 //!
 //! Layering:
-//! - [`codemasters`] / [`pcars`] / [`wrc`]: pure
+//! - [`codemasters`] / [`pcars`] / [`wrc`] / [`forza`]: pure
 //!   `&[u8] -> Option<(game id, Telemetry)>` packet parsers, fixture-tested.
 //! - [`f1`] / [`beamng`]: decoders that are pure per packet but hold a
 //!   running redline (`max_rpm`), which those formats do not transmit.
@@ -39,6 +40,7 @@ pub mod daemon;
 pub mod effects;
 pub mod error;
 pub mod f1;
+pub mod forza;
 pub mod ffb_keepalive;
 pub mod g923;
 /// The running game's own force-feedback strength, so the synthesized
