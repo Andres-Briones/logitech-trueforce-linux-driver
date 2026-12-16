@@ -577,7 +577,8 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   That is why those titles carry the provisional marker in the table.
 
   Beyond the engine note there is a **haptic effects layer**: both limiters,
-  gear shifts, the ABS pump, traction loss, surface texture, impacts and DRS.
+  gear shifts, the ABS pump, traction loss, wheel lock-up, surface texture,
+  standing water, impacts and DRS.
   Tune it in Setup, under "Simulated TrueForce". In the GUI: "Extra effects",
   then "Adjust individual levels". In the terminal app: `x` toggles the layer
   and `l` lists it, with `[` `]` to pick a layer and `v` to set its level.
@@ -587,9 +588,10 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   limiter work in every supported game. The gear, the pedals and the ABS and
   traction lamps come from OutGauge (a telemetry format), which among these
   games means BeamNG.drive. Forza Horizon's Data Out carries the gear, wheel
-  slip, the road surface, jumps and impacts, but no lamps. So gear shifts
-  and traction work in those two, the pit limiter and ABS in BeamNG.drive
-  alone, and surface texture, airborne and impacts in Forza Horizon alone.
+  slip, the road surface, standing water, jumps and impacts, but no lamps.
+  So gear shifts and traction work in those two, the pit limiter and ABS in
+  BeamNG.drive alone, and wheel lock-up, surface texture, water, airborne
+  and impacts in Forza Horizon alone.
   DRS has no source at all yet. The effect is written; the missing piece is
   a decoder field.
 
@@ -605,9 +607,10 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
 
   The same settings live in `tf-sim.conf` as `effects=0/1` and
   `effect_<layer>=0-100`, where `<layer>` is one of `engine`, `rev_limiter`,
-  `pit_limiter`, `gear_shift`, `abs`, `traction_loss`, `road_bumps`,
-  `airborne`, `collision`, `drs`. `effect_airborne` is a depth rather than a
-  level: it sets how far the road is quieted with the wheels off the ground.
+  `pit_limiter`, `gear_shift`, `abs`, `traction_loss`, `wheel_lock`,
+  `road_bumps`, `water`, `airborne`, `collision`, `drs`. `effect_airborne`
+  is a depth rather than a level: it sets how far the road is quieted with
+  the wheels off the ground.
   Only the engine layer is hardware-validated so far. If something feels
   wrong, turn that one layer down, and please say so in an issue.
 

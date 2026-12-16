@@ -32,7 +32,15 @@ The decoder was checked and tuned against recordings of Horizon 6 driven
 on a G923: a jump, a crash, the limiter and wheelspin each show up where
 they happened. Traction loss counts only a spinning driven wheel, not a
 wheel locked under braking, and builds up over a wider range of slip than
-Forza's own scale suggests. Reports are still welcome on how strong the
+Forza's own scale suggests.
+
+Two new layers came out of the same recordings, both fed by Forza Horizon
+only for now. **Wheel lock-up** is a judder when a braked wheel stops
+turning and skids, from the foot brake or the handbrake; it is what tells
+you to ease off the pedal in a car without ABS. **Water** is a splash as
+the car enters standing water, then a heavy drag for as long as it stays
+in. Their levels are `effect_wheel_lock` and `effect_water` in
+`tf-sim.conf`, and both have a slider in the apps. Reports are still welcome on how strong the
 layers feel, and from Horizon 5, which sends the same packet but was not
 recorded. Forza Motorsport sends a different packet and is not read.
 
