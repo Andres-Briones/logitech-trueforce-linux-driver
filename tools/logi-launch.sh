@@ -274,6 +274,7 @@ want_range=$(plan_get range)
 # only; see where they are applied.
 want_pedals=$(plan_get pedals)
 want_centering=$(plan_get centering)
+want_pedal_invert=$(plan_get pedal_invert)
 # How the rev strip is mapped while the texture merge drives it: the
 # bridge's own default is the full bar, so only `shift` needs acting on
 # (LOGI_REV_MODE=shift in the bridge's environment, below). The app
@@ -296,7 +297,7 @@ fi
 # is streaming, and withholding it would leave every UDP-telemetry title
 # unserved (`LaunchPlan::unknown`). This line said 0 while the code did 1,
 # so the log contradicted the behaviour for exactly those games.
-say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} range=${want_range:-unchanged} pedals=${want_pedals:-unchanged} centering=${want_centering:-unchanged} texture=${want_texture:-none} revleds=$revleds_note"
+say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} range=${want_range:-unchanged} pedals=${want_pedals:-unchanged} centering=${want_centering:-unchanged} pedal_invert=${want_pedal_invert:-unchanged} texture=${want_texture:-none} revleds=$revleds_note"
 
 # TrueForce in an SDK title needs the game to reach the wheel's raw HID
 # interface. Set here so nobody has to remember it, and NEVER guessed: on a
@@ -858,7 +859,7 @@ esac
 
 # The same for the pedals and the centring spring. A game that reads each
 # pedal as a stick axis sees a released pedal as the stick held hard over
-# (TrackMania: the brake accelerates and half the throttle's travel
+# (the brake accelerates and half the throttle's travel
 # brakes), and wants the two on one axis that rests in the middle. And a
 # game that sends rumble but never a spring leaves the rim limp, so the
 # wheel's own spring stands in for it, as a percentage of its full strength.
@@ -893,6 +894,26 @@ case "${want_centering:-}" in
 			say "centring spring: nothing to change for centering=$want_centering (already set, or no writable wheel attribute)"
 		fi
 		;;
+esac
+
+# Which way round the G923's pedals read is one setting for the whole
+# driver, and games disagree about it under Proton: on the same machine
+# Forza Horizon needed it off and TrackMania on. So it is a per-game
+# setting like the others. The udev rule makes the parameter writable.
+case "${want_pedal_invert:-}" in
+	'') ;;
+	on|off)
+		changed=$(set_wheel_attr "$([ "$want_pedal_invert" = on ] && echo Y || echo N)" \
+			/sys/module/hid_logitech_dd/parameters/g923_pedal_invert)
+		if [ -n "$changed" ]; then
+			wheel_restore="${wheel_restore:+$wheel_restore
+}$changed"
+			say "pedal inversion $want_pedal_invert for this session"
+		else
+			say "pedal inversion: nothing to change for pedal_invert=$want_pedal_invert (already set, or the parameter is not writable: reinstall the udev rules)"
+		fi
+		;;
+	*) say "pedal_invert=$want_pedal_invert in games.conf is not understood (on or off); pedals left alone" ;;
 esac
 
 # A game with no telemetry gives the daemon nothing to notice, so it is

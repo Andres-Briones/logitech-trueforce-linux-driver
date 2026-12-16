@@ -77,10 +77,13 @@ when it exits.
 
 **Pedals and centring per game.** `pedals=combined` in a `games.conf` line
 puts both pedals on one axis for that game, for games that read a released
-pedal as a stick held hard over (in TrackMania the brake accelerated and
-half the throttle braked). `centering=<0-100>` turns on the wheel's own
+pedal as a stick held hard over and offer one binding for both.
+`centering=<0-100>` turns on the wheel's own
 centring spring for a game that sends none (G923). Both are put back when
-the game exits.
+the game exits. `pedal_invert=on` or `off` does the same for the driver's
+`g923_pedal_invert`, for a game that has the pedals backwards when the
+others have them right (TrackMania next to Forza Horizon); the udev rule now
+makes that parameter writable without `sudo`.
 
 ## 0.43.6 - 2026-12-08
 
