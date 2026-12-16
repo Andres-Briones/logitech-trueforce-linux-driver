@@ -70,6 +70,11 @@ music off. Ask for it per game with a line in
 `game.game-audio.intensity` in `tf-sim.conf`. Nothing is recorded outside
 such a session. Not yet driven on a wheel; reports are welcome.
 
+**A rotation per game.** A line in `games.conf` can now carry
+`range=<degrees>`, for example `2225070 range=270`. `logi-launch` sets the
+wheel's rotation when that game starts and puts the previous value back
+when it exits.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to

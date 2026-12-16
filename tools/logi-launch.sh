@@ -122,6 +122,21 @@ native_marker_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9._\n-' '-'; }
 # pid is this wrapper's, so a marker that outlives it stops counting.
 audio_marker_name() { printf 'audio.%s' "$1"; }
 
+# Set the wheel's rotation for this session: write VALUE to each attribute
+# given that exists and differs, and print "attribute old-value" for each
+# one changed, which is what the exit cleanup needs to put it back.
+set_wheel_range() {
+	local want=$1 attr old
+	shift
+	for attr in "$@"; do
+		[ -w "$attr" ] || continue
+		old=$(cat "$attr" 2>/dev/null) || continue
+		[ "$old" = "$want" ] && continue
+		echo "$want" > "$attr" 2>/dev/null || continue
+		printf '%s %s\n' "$attr" "$old"
+	done
+}
+
 # First line of every run: which builds are in play. A daemon older than
 # the module reads like a driver fault in every log after this one.
 say "versions: module $(cat /sys/module/hid_logitech_dd/version 2>/dev/null || echo 'not loaded'), $(logi-tf-sim --version 2>/dev/null || echo 'logi-tf-sim not on PATH'), $(logi-ffb --version 2>/dev/null || echo 'logi-ffb not on PATH')"
@@ -253,6 +268,8 @@ want_texture=$(plan_get texture)
 # of the game's own sound through the wheel instead. Only a games.conf
 # line asks for it.
 want_audio=$(plan_get audio)
+# Wheel rotation in degrees for this game only; see set_wheel_range.
+want_range=$(plan_get range)
 # How the rev strip is mapped while the texture merge drives it: the
 # bridge's own default is the full bar, so only `shift` needs acting on
 # (LOGI_REV_MODE=shift in the bridge's environment, below). The app
@@ -275,7 +292,7 @@ fi
 # is streaming, and withholding it would leave every UDP-telemetry title
 # unserved (`LaunchPlan::unknown`). This line said 0 while the code did 1,
 # so the log contradicted the behaviour for exactly those games.
-say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} texture=${want_texture:-none} revleds=$revleds_note"
+say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} range=${want_range:-unchanged} texture=${want_texture:-none} revleds=$revleds_note"
 
 # TrueForce in an SDK title needs the game to reach the wheel's raw HID
 # interface. Set here so nobody has to remember it, and NEVER guessed: on a
@@ -814,6 +831,27 @@ if [ -n "$want_relay" ] && [ "$want_relay" != "none" ]; then
 	fi
 fi
 
+# A rotation one game wants and the next does not: an arcade racer is
+# undrivable at the 900 degrees a road car wants. Set for the session and
+# put back when the game exits, so the wheel's own setting stays the
+# default for every game without a line. Both spellings of the attribute:
+# `range` on the G923, `wheel_range` on the direct-drive wheels.
+range_restore=""
+case "${want_range:-}" in
+	'') ;;
+	*[!0-9]*) say "range=$want_range in games.conf is not a number of degrees; rotation left alone" ;;
+	*)
+		range_restore=$(set_wheel_range "$want_range" \
+			/sys/bus/hid/drivers/logitech-dd/*/range \
+			/sys/bus/hid/drivers/logitech-dd/*/wheel_range)
+		if [ -n "$range_restore" ]; then
+			say "rotation set to $want_range degrees for this session (was: $(printf '%s' "$range_restore" | awk '{print $2}' | tr '\n' ' '))"
+		else
+			say "rotation: nothing to change for range=$want_range (already set, or no writable wheel attribute)"
+		fi
+		;;
+esac
+
 # A game with no telemetry gives the daemon nothing to notice, so it is
 # told: the marker is live for as long as this wrapper is, and the daemon
 # plays the game's sound through the wheel while it is. Markers whose
@@ -1220,10 +1258,19 @@ fi
 # process behind.
 if [ -n "$rpm_bridge_pid" ] || [ -n "$merge_attrs" ] || \
    [ -n "$hidraw_granted" ] || [ -n "$helper_group_pid" ] || \
-   [ -n "$tfsim_child_pid" ] || [ -n "$audio_marker" ]; then
+   [ -n "$tfsim_child_pid" ] || [ -n "$audio_marker" ] || \
+   [ -n "$range_restore" ]; then
 	session_cleanup() {
 		[ -n "$native_marker" ] && rm -f "$native_marker" 2>/dev/null
 		[ -n "$audio_marker" ] && rm -f "$audio_marker" 2>/dev/null
+		if [ -n "$range_restore" ]; then
+			while read -r attr old; do
+				[ -n "$attr" ] && [ -w "$attr" ] && echo "$old" > "$attr" 2>/dev/null && \
+					say "rotation back to $old degrees ($attr)"
+			done <<-RANGES
+			$range_restore
+			RANGES
+		fi
 		[ -n "$rpm_bridge_pid" ] && kill "$rpm_bridge_pid" 2>/dev/null
 		if [ -n "$tfsim_child_pid" ]; then
 			kill "$tfsim_child_pid" 2>/dev/null
