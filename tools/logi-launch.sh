@@ -117,6 +117,11 @@ say() { printf '[logi-launch] %s\n' "$*" >>"$LOG"; }
 # (#91, two days of "the daemon ignores the marker").
 native_marker_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9._\n-' '-'; }
 
+# The file name of the marker that tells the daemon a game with no
+# telemetry is running (logi-tf-sim's audio_session::marker_path_in). The
+# pid is this wrapper's, so a marker that outlives it stops counting.
+audio_marker_name() { printf 'audio.%s' "$1"; }
+
 # First line of every run: which builds are in play. A daemon older than
 # the module reads like a driver fault in every log after this one.
 say "versions: module $(cat /sys/module/hid_logitech_dd/version 2>/dev/null || echo 'not loaded'), $(logi-tf-sim --version 2>/dev/null || echo 'logi-tf-sim not on PATH'), $(logi-ffb --version 2>/dev/null || echo 'logi-ffb not on PATH')"
@@ -244,6 +249,10 @@ want_ffb=$(plan_get ffb)
 want_relay=$(plan_get relay)
 want_tfsim=$(plan_get tfsim)
 want_texture=$(plan_get texture)
+# For a game that sends no telemetry at all: the daemon plays the low band
+# of the game's own sound through the wheel instead. Only a games.conf
+# line asks for it.
+want_audio=$(plan_get audio)
 # How the rev strip is mapped while the texture merge drives it: the
 # bridge's own default is the full bar, so only `shift` needs acting on
 # (LOGI_REV_MODE=shift in the bridge's environment, below). The app
@@ -266,7 +275,7 @@ fi
 # is streaming, and withholding it would leave every UDP-telemetry title
 # unserved (`LaunchPlan::unknown`). This line said 0 while the code did 1,
 # so the log contradicted the behaviour for exactly those games.
-say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} texture=${want_texture:-none} revleds=$revleds_note"
+say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} texture=${want_texture:-none} revleds=$revleds_note"
 
 # TrueForce in an SDK title needs the game to reach the wheel's raw HID
 # interface. Set here so nobody has to remember it, and NEVER guessed: on a
@@ -805,6 +814,27 @@ if [ -n "$want_relay" ] && [ "$want_relay" != "none" ]; then
 	fi
 fi
 
+# A game with no telemetry gives the daemon nothing to notice, so it is
+# told: the marker is live for as long as this wrapper is, and the daemon
+# plays the game's sound through the wheel while it is. Markers whose
+# wrapper has gone are cleared here; the daemon ignores them either way.
+audio_marker=""
+if [ "${want_audio:-0}" = "1" ] && [ "${LOGI_LAUNCH_TF_SIM:-1}" = "1" ] && \
+   [ "${want_tfsim:-1}" = "1" ]; then
+	mkdir -p "$marker_dir" 2>/dev/null
+	for stale in "$marker_dir"/audio.*; do
+		[ -e "$stale" ] || continue
+		[ -d "/proc/${stale##*.}" ] || rm -f "$stale" 2>/dev/null
+	done
+	audio_marker="$marker_dir/$(audio_marker_name "$$")"
+	if : > "$audio_marker" 2>/dev/null; then
+		say "no telemetry from this game: the daemon plays its sound through the wheel ($audio_marker)"
+	else
+		say "could not write $audio_marker; the wheel gets no simulated TrueForce this session"
+		audio_marker=""
+	fi
+fi
+
 if [ "${LOGI_LAUNCH_TF_SIM:-1}" = "1" ] && [ "${want_tfsim:-1}" = "1" ]; then
 	# Both at once is a recipe only a hand-written games.conf line can
 	# ask for, and it works: the two read the same relay port, so
@@ -1190,9 +1220,10 @@ fi
 # process behind.
 if [ -n "$rpm_bridge_pid" ] || [ -n "$merge_attrs" ] || \
    [ -n "$hidraw_granted" ] || [ -n "$helper_group_pid" ] || \
-   [ -n "$tfsim_child_pid" ]; then
+   [ -n "$tfsim_child_pid" ] || [ -n "$audio_marker" ]; then
 	session_cleanup() {
 		[ -n "$native_marker" ] && rm -f "$native_marker" 2>/dev/null
+		[ -n "$audio_marker" ] && rm -f "$audio_marker" 2>/dev/null
 		[ -n "$rpm_bridge_pid" ] && kill "$rpm_bridge_pid" 2>/dev/null
 		if [ -n "$tfsim_child_pid" ]; then
 			kill "$tfsim_child_pid" 2>/dev/null
