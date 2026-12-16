@@ -88,7 +88,7 @@
 //! through it are tens of hertz. Every constant below is chosen in that band.
 
 use crate::game_audio::SampleReader;
-use crate::synth::{EngineNote, EngineSynth, SAMPLE_RATE_HZ};
+use crate::synth::{firing_frequency, EngineNote, EngineSynth, SAMPLE_RATE_HZ};
 use crate::telemetry::Telemetry;
 
 /// Per-effect identity: the config key it answers to and its default gain.
@@ -1127,6 +1127,103 @@ impl BandPass {
     }
 }
 
+/// A two-pole band-pass with unit gain at its centre.
+///
+/// The coefficients are the constant-peak-gain band-pass of the Audio EQ
+/// Cookbook (R. Bristow-Johnson), set by centre and bandwidth in hertz.
+#[derive(Debug, Clone, Copy, Default)]
+struct Resonator {
+    x1: f32,
+    x2: f32,
+    y1: f32,
+    y2: f32,
+}
+
+impl Resonator {
+    fn step(&mut self, x: f32, c: &ResonatorCoeffs) -> f32 {
+        let y = c.b0 * (x - self.x2) - c.a1 * self.y1 - c.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        // Same reason as `SMOOTH_SNAP`: a ring-down must end at zero.
+        self.y1 = if y.abs() < SMOOTH_SNAP { 0.0 } else { y };
+        self.y1
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ResonatorCoeffs {
+    b0: f32,
+    a1: f32,
+    a2: f32,
+}
+
+impl ResonatorCoeffs {
+    fn new(centre_hz: f32, width_hz: f32) -> Self {
+        let w0 = std::f32::consts::TAU * centre_hz / SAMPLE_RATE_HZ;
+        let alpha = w0.sin() * width_hz / (2.0 * centre_hz);
+        let a0 = 1.0 + alpha;
+        ResonatorCoeffs { b0: alpha / a0, a1: -2.0 * w0.cos() / a0, a2: (1.0 - alpha) / a0 }
+    }
+}
+
+/// Keeps what the engine is playing and drops what it is not.
+///
+/// A recording of the machine's output has the radio, the other cars and
+/// the scenery in it as well as the engine, all in the same band. What
+/// sets the engine apart is that telemetry says where it is: a four-stroke
+/// puts its energy at the firing rate and at half-steps of it. So this is
+/// a set of narrow band-passes that follow those lines as the revs move,
+/// and everything between them is turned down.
+#[derive(Debug, Clone, Copy, Default)]
+struct EngineFollower {
+    /// Two stages a line: one leaves a third of a tone halfway between
+    /// two lines, which is the radio turned down, not turned off.
+    lines: [[Resonator; 2]; ENGINE_LINES.len()],
+    coeffs: [Option<ResonatorCoeffs>; ENGINE_LINES.len()],
+}
+
+/// The lines followed, as multiples of the firing rate. A recording of
+/// Forza Horizon 6 had its strongest lines at 110 and 165 Hz, a ratio of
+/// 2:3, which fits the firing rate and one and a half times it.
+const ENGINE_LINES: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
+/// Width of each stage of a line, in hertz; the two together pass about
+/// 10 Hz. Narrower rejects more of everything else and follows a blip of
+/// the throttle later: this settles in about 30 ms.
+const ENGINE_LINE_WIDTH_HZ: f32 = 16.0;
+/// The highest line followed. Above the band's corner, which rolls off
+/// gently, so that an engine near its redline is quieter and not gone.
+const ENGINE_LINE_MAX_HZ: f32 = 400.0;
+
+impl EngineFollower {
+    /// Move the lines to a new firing rate; 0 means the engine is unknown.
+    fn tune(&mut self, firing_hz: f32) {
+        for (coeffs, ratio) in self.coeffs.iter_mut().zip(ENGINE_LINES) {
+            let hz = firing_hz * ratio;
+            // Below the band a line would steer the rim; far above it the
+            // band-pass has left nothing for a filter to find.
+            let wanted = (GAME_AUDIO_LOW_HZ..=ENGINE_LINE_MAX_HZ).contains(&hz);
+            *coeffs = wanted.then(|| ResonatorCoeffs::new(hz, ENGINE_LINE_WIDTH_HZ));
+        }
+    }
+
+    fn step(&mut self, x: f32) -> f32 {
+        let mut y = 0.0;
+        for (line, coeffs) in self.lines.iter_mut().zip(&self.coeffs) {
+            match coeffs {
+                Some(c) => {
+                    let once = line[0].step(x, c);
+                    y += line[1].step(once, c);
+                }
+                // Kept empty while unused, so a line coming back into
+                // the band does not start from a stale ring.
+                None => *line = Default::default(),
+            }
+        }
+        y
+    }
+}
+
 /// Slow automatic level: brings whatever arrives to [`AUTO_LEVEL_RMS`].
 ///
 /// The game's volume slider, the mixer's and the car's own loudness all
@@ -1159,15 +1256,25 @@ impl AutoLevel {
         AutoLevel { power: AUTO_LEVEL_RMS * AUTO_LEVEL_RMS }
     }
 
-    fn step(&mut self, x: f32) -> f32 {
+    /// Take `x` into the level estimate and return the gain to apply.
+    ///
+    /// Separate from applying it because what is measured and what is
+    /// played differ: the level is that of the whole band, so that
+    /// filtering the radio out of it makes the layer quieter rather than
+    /// making this turn the remainder back up.
+    fn observe(&mut self, x: f32) -> f32 {
         let p = x * x;
         if p > AUTO_LEVEL_SILENCE {
             // Not `OnePole`: its snap is sized for amplitudes and would
             // swallow a squared one.
             self.power += (p - self.power) * smoothing_for(AUTO_LEVEL_MS);
         }
-        let boost = (AUTO_LEVEL_RMS / self.power.sqrt().max(1e-6)).min(AUTO_LEVEL_MAX_BOOST);
-        x * boost
+        (AUTO_LEVEL_RMS / self.power.sqrt().max(1e-6)).min(AUTO_LEVEL_MAX_BOOST)
+    }
+
+    #[cfg(test)]
+    fn step(&mut self, x: f32) -> f32 {
+        x * self.observe(x)
     }
 }
 
@@ -1176,12 +1283,15 @@ impl AutoLevel {
 /// The one layer that does not come from telemetry: its input is a
 /// recording of the machine's audio output ([`crate::game_audio`]). The
 /// engine it carries is the game's engine rather than a synthesized one,
-/// along with whatever else is audible, wanted or not: other cars, the
-/// radio, a voice chat.
+/// picked out of whatever else is audible (other cars, the radio, a voice
+/// chat) by following the revs: see [`EngineFollower`].
 pub struct GameAudio {
     source: SampleReader,
     scratch: Vec<f32>,
+    /// The cylinder count to assume when telemetry does not carry one.
+    cylinders: u8,
     band: BandPass,
+    engine: EngineFollower,
     level: AutoLevel,
     fade: OnePole,
 }
@@ -1191,11 +1301,13 @@ pub struct GameAudio {
 const GAME_AUDIO_FADE_MS: f32 = 10.0;
 
 impl GameAudio {
-    pub fn new(source: SampleReader) -> Self {
+    pub fn new(source: SampleReader, cylinders: u8) -> Self {
         GameAudio {
             source,
             scratch: Vec::new(),
+            cylinders,
             band: BandPass::default(),
+            engine: EngineFollower::default(),
             level: AutoLevel::new(),
             fade: OnePole::default(),
         }
@@ -1207,7 +1319,13 @@ impl Effect for GameAudio {
         EffectId::GameAudio
     }
 
-    fn update(&mut self, _tel: &Telemetry, _block_ms: f32) {}
+    fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+        let cylinders = if tel.cylinders > 0 { tel.cylinders } else { self.cylinders };
+        // The real firing rate, whatever `pitch` does to the synthesized
+        // note: this has to land on the sound the game is making.
+        let firing = if tel.rpm > 0.0 { firing_frequency(tel.rpm, cylinders, 1.0) } else { 0.0 };
+        self.engine.tune(firing);
+    }
 
     fn render(&mut self, out: &mut [f32], gain: f32) {
         self.scratch.clear();
@@ -1219,7 +1337,8 @@ impl Effect for GameAudio {
             // their own and the fade takes the rest to exactly nothing.
             let present = i < got;
             let band = self.band.step(*x);
-            let levelled = self.level.step(band);
+            let boost = self.level.observe(band);
+            let levelled = self.engine.step(band) * boost;
             let fade = self.fade.step(if present { 1.0 } else { 0.0 }, a);
             *slot += levelled.clamp(-1.0, 1.0) * fade * gain;
         }
@@ -1276,8 +1395,8 @@ impl Mixer {
     ///
     /// Separate from [`new`](Self::new) because this layer needs a running
     /// recording as well as telemetry, and only the daemon has one to give.
-    pub fn with_game_audio(mut self, source: SampleReader) -> Self {
-        self.effects.push(Box::new(GameAudio::new(source)));
+    pub fn with_game_audio(mut self, source: SampleReader, cylinders: u8) -> Self {
+        self.effects.push(Box::new(GameAudio::new(source, cylinders)));
         self
     }
 
@@ -1881,18 +2000,21 @@ mod tests {
         let mut gains = only(EffectId::GameAudio, 100);
         gains.set(EffectId::Airborne, 100);
         let mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, gains)
-            .with_game_audio(SampleReader::new(queue.clone()));
+            .with_game_audio(SampleReader::new(queue.clone()), DEFAULT_CYLINDERS);
         (mixer, queue)
     }
 
-    /// Record and render `ms` of a 100 Hz tone, 10 ms at a time, the way
+    /// The firing rate of the engine in [`running`].
+    const RUNNING_HZ: f32 = 4000.0 / 60.0 * 2.0;
+
+    /// Record and render `ms` of a tone at `hz`, 10 ms at a time, the way
     /// the recorder thread and the daemon's loop take turns.
-    fn play(mixer: &mut Mixer, queue: &SampleQueue, tel: &Telemetry, amp: f32, ms: usize) -> Vec<f32> {
+    fn play(mixer: &mut Mixer, queue: &SampleQueue, tel: &Telemetry, hz: f32, ms: usize) -> Vec<f32> {
         let block = 10 * crate::synth::SAMPLES_PER_MS;
         let mut all = Vec::new();
         let mut buf = Vec::new();
         for i in 0..ms / 10 {
-            queue.push(&tone(100.0, amp, i * block, block));
+            queue.push(&tone(hz, 0.3, i * block, block));
             mixer.render(tel, 1.0, block, &mut buf);
             all.extend_from_slice(&buf);
         }
@@ -1945,7 +2067,7 @@ mod tests {
     #[test]
     fn game_audio_plays_while_the_recording_flows_and_fades_out_when_it_stops() {
         let (mut mixer, queue) = game_audio_mixer();
-        let playing = play(&mut mixer, &queue, &running(), 0.3, 1000);
+        let playing = play(&mut mixer, &queue, &running(), RUNNING_HZ, 1000);
         assert!(peak(&playing[2000..]) > 0.1, "the tone is in the mix");
 
         // The recorder stalls. What is left plays out, then nothing: no
@@ -1961,10 +2083,10 @@ mod tests {
     #[test]
     fn game_audio_goes_quiet_with_the_road_while_airborne() {
         let (mut mixer, queue) = game_audio_mixer();
-        let on_road = rms(&play(&mut mixer, &queue, &running(), 0.3, 1000)[2000..]);
+        let on_road = rms(&play(&mut mixer, &queue, &running(), RUNNING_HZ, 1000)[2000..]);
         let aloft = Telemetry { airborne: true, ..running() };
-        play(&mut mixer, &queue, &aloft, 0.3, 400); // let the duck ramp in
-        let flying = rms(&play(&mut mixer, &queue, &aloft, 0.3, 200));
+        play(&mut mixer, &queue, &aloft, RUNNING_HZ, 400); // let the duck ramp in
+        let flying = rms(&play(&mut mixer, &queue, &aloft, RUNNING_HZ, 200));
         assert!(flying < on_road * 0.1, "still playing aloft: {flying} vs {on_road}");
     }
 
@@ -1972,5 +2094,64 @@ mod tests {
     fn a_mixer_that_was_given_no_recording_has_no_game_audio() {
         let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::GameAudio, 100));
         assert!(run(&mut mixer, &running(), 50, 10).iter().all(|s| *s == 0.0));
+    }
+
+    /// What comes out of a follower tuned to `firing` for a tone at `hz`.
+    fn followed(firing: f32, hz: f32) -> f32 {
+        let mut engine = EngineFollower::default();
+        engine.tune(firing);
+        let out: Vec<f32> = tone(hz, 1.0, 0, 8000).into_iter().map(|x| engine.step(x)).collect();
+        peak(&out[4000..])
+    }
+
+    #[test]
+    fn the_engine_follower_keeps_the_engines_lines_and_turns_down_the_rest() {
+        for ratio in [0.5, 1.0, 1.5, 2.0] {
+            let kept = followed(100.0, 100.0 * ratio);
+            assert!(kept > 0.9, "the line at {ratio} times the firing rate came through at {kept}");
+        }
+        for hz in [75.0, 125.0, 175.0] {
+            let between = followed(100.0, hz);
+            assert!(between < 0.2, "{hz} Hz, between two lines, came through at {between}");
+        }
+        let above = followed(100.0, 300.0);
+        assert!(above < 0.1, "300 Hz, above the last line, came through at {above}");
+    }
+
+    #[test]
+    fn the_engine_follower_moves_with_the_revs() {
+        assert!(followed(150.0, 150.0) > 0.9);
+        assert!(followed(150.0, 100.0) < 0.15, "where the engine was is no longer kept");
+    }
+
+    #[test]
+    fn an_engine_that_is_not_turning_plays_nothing() {
+        assert_eq!(followed(0.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn game_audio_plays_the_engine_and_not_the_radio() {
+        let level = |hz: f32| {
+            let (mut mixer, queue) = game_audio_mixer();
+            rms(&play(&mut mixer, &queue, &running(), hz, 2000)[4000..])
+        };
+        let (engine, radio) = (level(RUNNING_HZ), level(RUNNING_HZ * 1.25));
+        assert!(engine > 0.1, "the engine's own line plays: {engine}");
+        assert!(radio < engine * 0.15, "a tone between the lines: {radio} against {engine}");
+    }
+
+    #[test]
+    fn game_audio_takes_the_cylinder_count_from_telemetry_when_it_is_there() {
+        // A six-cylinder at these revs fires at 200 Hz, where the four
+        // the mixer was built for fires at 133.
+        let six = Telemetry { cylinders: 6, ..running() };
+        let level = |tel: &Telemetry, hz: f32| {
+            let (mut mixer, queue) = game_audio_mixer();
+            rms(&play(&mut mixer, &queue, tel, hz, 2000)[4000..])
+        };
+        // 233 Hz is between a six's lines (200, 300) and between a
+        // four's (200, 267); 100 Hz is a six's half line and nothing
+        // of a four's (67, 133).
+        assert!(level(&six, 100.0) > level(&running(), 100.0) * 3.0);
     }
 }

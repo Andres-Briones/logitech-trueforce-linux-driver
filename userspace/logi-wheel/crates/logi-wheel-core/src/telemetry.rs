@@ -65,6 +65,9 @@ pub struct Telemetry {
     pub drs_active: bool,
     /// A braked wheel has stopped turning, 0 none .. 1 fully locked.
     pub wheel_lock: f32,
+    /// How many cylinders the engine has, or 0 where the format does not
+    /// say. With the engine speed it gives the rate the engine fires at.
+    pub cylinders: u8,
     /// Share of the wheels in standing water, 0 none .. 1 all of them.
     pub water: f32,
 }

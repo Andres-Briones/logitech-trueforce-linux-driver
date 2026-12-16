@@ -22,6 +22,7 @@
 //! | 132    | WheelInPuddle[4]      | s32 x 4 | nonzero in standing water |
 //! | 148    | SurfaceRumble[4]      | f32 x 4 | FL FR RL RR             |
 //! | 224    | DrivetrainType        | s32     | 0 FWD, 1 RWD, 2 AWD     |
+//! | 228    | NumCylinders          | s32     | 6 in a six-cylinder car |
 //! | 256    | Speed                 | f32     | m/s                     |
 //! | 315    | Accel                 | u8      | 0..255                  |
 //! | 316    | Brake                 | u8      | 0..255                  |
@@ -75,6 +76,7 @@ const OFF_IN_PUDDLE: usize = 132;
 /// Four f32, in the same wheel order.
 const OFF_SURFACE_RUMBLE: usize = 148;
 const OFF_DRIVETRAIN: usize = 224;
+const OFF_CYLINDERS: usize = 228;
 const OFF_SPEED: usize = 256;
 const OFF_ACCEL: usize = 315;
 const OFF_BRAKE: usize = 316;
@@ -334,11 +336,21 @@ pub fn parse(pkt: &[u8]) -> Option<(&'static str, Telemetry)> {
             impact_g: impact_g(pkt),
             wheel_lock: wheel_lock(pkt, wire_gear == WIRE_GEAR_REVERSE, speed),
             water: water(pkt),
+            cylinders: cylinders(pkt),
             // Data Out has no pit limiter, no ABS or traction lamp and no
             // DRS, so those stay inert.
             ..Default::default()
         },
     ))
+}
+
+/// The engine's cylinder count, or 0 for a value no piston engine has
+/// (an electric car, or a field this title fills differently).
+fn cylinders(pkt: &[u8]) -> u8 {
+    match i32_at(pkt, OFF_CYLINDERS) {
+        Some(n @ 1..=16) => n as u8,
+        _ => 0,
+    }
 }
 
 /// The engine as the previous packet reported it.
@@ -484,6 +496,19 @@ mod tests {
         pkt
     }
 
+    #[test]
+    fn the_cylinder_count_is_passed_on_when_it_is_one_an_engine_can_have() {
+        let with = |n: i32| {
+            let mut pkt = packet(3000.0, 7000.0, 128, 20.0);
+            put_i32(&mut pkt, OFF_CYLINDERS, n);
+            parse(&pkt).unwrap().1.cylinders
+        };
+        assert_eq!(with(6), 6, "as recorded from a six-cylinder car in Horizon 6");
+        assert_eq!(with(0), 0, "an electric car has none");
+        assert_eq!(with(-1), 0);
+        assert_eq!(with(400), 0);
+    }
+
     /// The offsets, derived a second time from the vendor's field list
     /// rather than copied from the constants: each entry is a field's size
     /// in bytes, in documented order. If a constant above is mistyped, this
@@ -569,6 +594,7 @@ mod tests {
         assert_eq!(offset_of("WheelInPuddle"), OFF_IN_PUDDLE);
         assert_eq!(offset_of("SurfaceRumble"), OFF_SURFACE_RUMBLE);
         assert_eq!(offset_of("DrivetrainType"), OFF_DRIVETRAIN);
+        assert_eq!(offset_of("NumCylinders"), OFF_CYLINDERS);
         assert_eq!(offset_of("Speed"), OFF_SPEED);
         assert_eq!(offset_of("Accel"), OFF_ACCEL);
         assert_eq!(offset_of("Brake"), OFF_BRAKE);

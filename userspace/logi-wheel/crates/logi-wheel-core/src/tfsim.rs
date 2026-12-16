@@ -214,7 +214,7 @@ pub const EFFECTS: &[Effect] = &[
         blurb: "The low end of the game's own sound, played through the rim.",
         default_gain: 0,
         fed: true,
-        note: "Off by default. Needs PipeWire, and plays everything the computer is playing.",
+        note: "Off by default. Needs PipeWire. Other sounds are turned down, not removed.",
     },
 ];
 
