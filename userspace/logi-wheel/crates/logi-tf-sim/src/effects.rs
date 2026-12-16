@@ -493,7 +493,10 @@ impl Effect for RevLimiter {
         // counted blocks before, which is the same thing only if a block is
         // a millisecond; the daemon renders ~50 ms at a time, so this
         // wanted 7.5 seconds at the limiter rather than 150 ms.
-        self.engaged = self.dwell >= REV_LIMIT_DWELL_MS;
+        //
+        // A source that has itself seen the limiter cutting needs neither
+        // the threshold nor the dwell: it has already done the waiting.
+        self.engaged = tel.rev_limiter || self.dwell >= REV_LIMIT_DWELL_MS;
     }
 
     fn render(&mut self, out: &mut [f32], gain: f32) {
@@ -1171,6 +1174,18 @@ mod tests {
         assert_eq!(peak(&early), 0.0, "limiter fired before the dwell elapsed");
         let later = run(&mut mixer, &tel, 300, 1);
         assert!(peak(&later) > 0.3, "limiter never engaged: peak {}", peak(&later));
+    }
+
+    #[test]
+    fn a_source_that_has_seen_the_limiter_cut_engages_it_below_the_redline() {
+        // Forza Horizon cuts at roughly 90 to 95% of the redline it reports,
+        // so the threshold never finds its limiter; its decoder does.
+        let below = Telemetry { rpm: 6400.0, max_rpm: 7000.0, throttle: 1.0, ..Default::default() };
+        let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::RevLimiter, 100));
+        assert_eq!(peak(&run(&mut mixer, &below, 300, 1)), 0.0, "fired on rpm alone");
+        let cutting = Telemetry { rev_limiter: true, ..below };
+        let out = run(&mut mixer, &cutting, 300, 1);
+        assert!(peak(&out) > 0.3, "limiter never engaged: peak {}", peak(&out));
     }
 
     #[test]

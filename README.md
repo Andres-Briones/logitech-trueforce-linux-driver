@@ -587,10 +587,11 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   limiter work in every supported game. The gear, the pedals and the ABS and
   traction lamps come from OutGauge (a telemetry format), which among these
   games means BeamNG.drive. Forza Horizon's Data Out carries the gear, wheel
-  slip and the road surface, but no lamps. So gear shifts and traction work
-  in those two, the pit limiter and ABS in BeamNG.drive alone, and surface
-  texture in Forza Horizon alone. Airborne, impacts and DRS have no source
-  at all yet. The effects are written; the missing piece is a decoder field.
+  slip, the road surface, jumps and impacts, but no lamps. So gear shifts
+  and traction work in those two, the pit limiter and ABS in BeamNG.drive
+  alone, and surface texture, airborne and impacts in Forza Horizon alone.
+  DRS has no source at all yet. The effect is written; the missing piece is
+  a decoder field.
 
   All of this applies only to games you switched simulated TrueForce on for.
 

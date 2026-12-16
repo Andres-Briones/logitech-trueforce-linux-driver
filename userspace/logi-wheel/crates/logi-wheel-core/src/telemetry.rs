@@ -25,6 +25,11 @@ pub struct Telemetry {
     /// `docs/PROTOCOL_SPECIFICATION.md` 12.4), so it is reproduced here
     /// rather than in the driver.
     pub pit_limiter: bool,
+    /// The source has seen the rev limiter cutting. For a game whose
+    /// limiter sits well below the redline it reports, where comparing
+    /// `rpm` with `max_rpm` never finds it. False from every source that
+    /// has no such knowledge, which leaves that comparison in charge.
+    pub rev_limiter: bool,
 
     // ---------------------------------------------------------------
     // Inputs for the effects in `crate::effects`.
