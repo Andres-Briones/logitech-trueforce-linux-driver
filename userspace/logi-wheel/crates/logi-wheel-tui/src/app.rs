@@ -6042,7 +6042,7 @@ mod tests {
         assert_eq!(a.tf_selected_effect().key, "engine");
         // Wraps rather than sticking at the ends.
         a.on_key(KeyCode::Char('['));
-        assert_eq!(a.tf_selected_effect().key, "drs", "walking back off the top wraps");
+        assert_eq!(a.tf_selected_effect().key, "game_audio", "walking back off the top wraps");
         a.on_key(KeyCode::Char(']'));
         assert_eq!(a.tf_selected_effect().key, "engine");
     }

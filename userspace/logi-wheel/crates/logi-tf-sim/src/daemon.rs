@@ -26,7 +26,8 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::lease::Lease;
 use crate::leds::RevLeds;
-use crate::effects::Mixer;
+use crate::effects::{EffectId, Mixer};
+use crate::game_audio::{Capture, SampleReader};
 use crate::telemetry::Telemetry;
 use crate::tf::TfStream;
 use crate::{beamng, codemasters, f1, forza, g923, pcars, relay, wrc};
@@ -526,6 +527,30 @@ fn captured_stream_wanted_in(
     !latest.is_some_and(|(id, _)| native_trueforce_here_in(cfg, id, marker_dir))
 }
 
+/// The mixer for a stream fed by telemetry, and the recording behind its
+/// game-audio layer when the config asks for that layer.
+fn telemetry_mixer(cfg: &Config) -> (Mixer, Option<Capture>) {
+    telemetry_mixer_with(cfg, Capture::start)
+}
+
+/// As [`telemetry_mixer`], with the recording's start supplied.
+///
+/// Nothing is recorded unless the layer would be heard: at the default
+/// gain of zero this starts no process and opens no audio stream.
+fn telemetry_mixer_with(cfg: &Config, start: impl FnOnce() -> Capture) -> (Mixer, Option<Capture>) {
+    let pitch = f32::from(cfg.pitch_pct) / 100.0;
+    if !cfg.effects {
+        return (Mixer::engine_only(cfg.cylinders, pitch, cfg.effect_gains), None);
+    }
+    let mixer = Mixer::new(cfg.cylinders, pitch, cfg.effect_gains);
+    if cfg.effect_gains.get(EffectId::GameAudio) == 0 {
+        return (mixer, None);
+    }
+    let capture = start();
+    eprintln!("logi-tf-sim: playing the game's sound through the wheel (effect_game_audio)");
+    (mixer.with_game_audio(SampleReader::new(capture.queue())), Some(capture))
+}
+
 struct Active {
     /// The wheel's TrueForce stream, or `None` for a lights-only session.
     ///
@@ -541,6 +566,9 @@ struct Active {
     /// (issue #59).
     game_gain: crate::game_gain::GameGain,
     mixer: Mixer,
+    /// The recording behind the game-audio layer, when that layer is in
+    /// the mixer. Held only so that it stops with the stream.
+    _game_audio: Option<Capture>,
     game: &'static str,
     tel: Telemetry,
     last_telemetry: Instant,
@@ -885,6 +913,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 lease: None,
                                 lease_key: String::new(),
                                 warned_busy: false,
+                                _game_audio: None,
                             });
                         } else {
                             next_open_attempt = now + OPEN_RETRY;
@@ -925,25 +954,14 @@ pub fn run(cfg: &Config) -> Result<()> {
                             if leds.is_some() {
                                 eprintln!("logi-tf-sim: driving the wheel's rev display");
                             }
+                            let (mixer, game_audio) = telemetry_mixer(cfg);
                             active = Some(Active {
                                 stream: Some(stream),
                                 game_gain: crate::game_gain::GameGain::new(
                                     led_owner.as_deref(),
                                     cfg.follow_game_gain,
                                 ),
-                                mixer: if cfg.effects {
-                                    Mixer::new(
-                                        cfg.cylinders,
-                                        f32::from(cfg.pitch_pct) / 100.0,
-                                        cfg.effect_gains,
-                                    )
-                                } else {
-                                    Mixer::engine_only(
-                                        cfg.cylinders,
-                                        f32::from(cfg.pitch_pct) / 100.0,
-                                        cfg.effect_gains,
-                                    )
-                                },
+                                mixer,
                                 game: id,
                                 tel,
                                 last_telemetry: now,
@@ -956,6 +974,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 lease: Some(lease),
                                 lease_key,
                                 warned_busy: false,
+                                _game_audio: game_audio,
                             });
                         }
                         // A wheel that cannot take the stream at all, and
@@ -994,6 +1013,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                                         lease: None,
                                         lease_key: String::new(),
                                         warned_busy: false,
+                                        _game_audio: None,
                                     });
                                 }
                                 None => next_open_attempt = now + OPEN_RETRY,
@@ -1089,6 +1109,7 @@ pub fn run(cfg: &Config) -> Result<()> {
                             lease: Some(lease),
                             lease_key,
                             warned_busy: false,
+                            _game_audio: None,
                         });
                     }
                     Err(e) => {
@@ -1588,5 +1609,32 @@ mod lights_only_tests {
         );
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod game_audio_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn with_game_audio(pct: u8) -> Config {
+        let mut cfg = Config::default();
+        cfg.effect_gains.set(EffectId::GameAudio, pct);
+        cfg
+    }
+
+    #[test]
+    fn nothing_is_recorded_unless_the_layer_is_turned_up() {
+        let never = || -> Capture { panic!("a recording was started") };
+        assert!(telemetry_mixer_with(&Config::default(), never).1.is_none(), "the default");
+        assert!(telemetry_mixer_with(&with_game_audio(0), never).1.is_none());
+        let engine_only = Config { effects: false, ..with_game_audio(50) };
+        assert!(telemetry_mixer_with(&engine_only, never).1.is_none(), "effects off");
+    }
+
+    #[test]
+    fn turning_the_layer_up_starts_one_recording() {
+        let fake = || Capture::start_with(|| Command::new("true"));
+        assert!(telemetry_mixer_with(&with_game_audio(30), fake).1.is_some());
     }
 }

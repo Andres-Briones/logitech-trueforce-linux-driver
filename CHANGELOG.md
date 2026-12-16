@@ -44,6 +44,17 @@ in. Their levels are `effect_wheel_lock` and `effect_water` in
 layers feel, and from Horizon 5, which sends the same packet but was not
 recorded. Forza Motorsport sends a different packet and is not read.
 
+**Experimental: the game's own sound through the wheel.** A new layer,
+"Game audio", plays the low end of whatever the game is playing through
+the rim, under the telemetry effects. The synthesized engine note is the
+same for every car; this one is the game's engine, with its pops and
+crashes. It is off by default. Turn it on with the "Game audio" slider in
+either app, or `effect_game_audio=30` in `tf-sim.conf`, and consider
+turning the engine layer down to compare. It needs PipeWire, records the
+default audio output, and cannot tell the game from anything else playing
+on it, so turn the radio and voice chat off while you try it. Whether it
+is worth keeping is an open question; reports are welcome.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to
