@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Reinstall the Logitech G923 driver (with the Forza Horizon patch) on
-# ChimeraOS. Run this after every ChimeraOS update, as your normal user:
+# Install the Logitech G923 driver (with the Forza Horizon patch) on
+# ChimeraOS, and install it again after every ChimeraOS update. Run it as
+# your normal user, from the clone it keeps in your home folder:
 #
-#     bash ~/reinstall-wheel-driver.sh
+#     bash ~/logitech-trueforce-linux-driver/tools/chimeraos-setup.sh
 #
 # It asks for your password when it needs sudo. Do not run it with sudo.
 
@@ -10,7 +11,7 @@ set -euo pipefail
 
 # ---- Settings: edit these two lines once -------------------------------
 REPO_URL="https://github.com/Andres-Briones/logitech-trueforce-linux-driver"
-BRANCH="forza-horizon"
+BRANCH="my-setup"
 # ------------------------------------------------------------------------
 
 SRC_DIR="$HOME/logitech-trueforce-linux-driver"
