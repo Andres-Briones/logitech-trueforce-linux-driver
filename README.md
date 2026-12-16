@@ -615,8 +615,10 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   One layer does not come from telemetry. **Game audio** (`game_audio`)
   plays the low end of the game's own sound through the rim, so the engine
   you feel is the one you hear. It is experimental and off until you raise
-  its level. It needs PipeWire (`pw-record`), and it plays everything the
-  computer is playing, so music and voice chat come through as well.
+  its level. It needs PipeWire (`pw-record`). The recording has everything
+  the computer is playing in it, so the layer follows the engine: it keeps
+  the notes an engine at the current revs makes and turns the rest down.
+  Music and other cars are quieter that way, not gone.
 
   Only the engine layer is hardware-validated so far. If something feels
   wrong, turn that one layer down, and please say so in an issue.

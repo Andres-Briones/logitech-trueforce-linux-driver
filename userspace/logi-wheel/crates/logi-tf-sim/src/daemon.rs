@@ -548,7 +548,7 @@ fn telemetry_mixer_with(cfg: &Config, start: impl FnOnce() -> Capture) -> (Mixer
     }
     let capture = start();
     eprintln!("logi-tf-sim: playing the game's sound through the wheel (effect_game_audio)");
-    (mixer.with_game_audio(SampleReader::new(capture.queue())), Some(capture))
+    (mixer.with_game_audio(SampleReader::new(capture.queue()), cfg.cylinders), Some(capture))
 }
 
 struct Active {
