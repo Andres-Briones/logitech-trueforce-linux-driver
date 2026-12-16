@@ -30,7 +30,7 @@ use crate::effects::{EffectId, Mixer};
 use crate::game_audio::{Capture, SampleReader};
 use crate::telemetry::Telemetry;
 use crate::tf::TfStream;
-use crate::{beamng, codemasters, f1, forza, g923, pcars, relay, wrc};
+use crate::{audio_session, beamng, codemasters, f1, forza, g923, pcars, relay, wrc};
 
 /// Stop the stream after this much telemetry silence (spec safety rail).
 pub const SILENCE_TIMEOUT_MS: u64 = 500;
@@ -551,6 +551,34 @@ fn telemetry_mixer_with(cfg: &Config, start: impl FnOnce() -> Capture) -> (Mixer
     (mixer.with_game_audio(SampleReader::new(capture.queue()), cfg.cylinders), Some(capture))
 }
 
+/// The mixer for a session with no telemetry at all: the game's sound and
+/// nothing else. See [`audio_session`].
+fn audio_mixer() -> (Mixer, Option<Capture>) {
+    audio_mixer_with(Capture::start)
+}
+
+/// As [`audio_mixer`], with the recording's start supplied.
+fn audio_mixer_with(start: impl FnOnce() -> Capture) -> (Mixer, Option<Capture>) {
+    let capture = start();
+    eprintln!("logi-tf-sim: this game sends no telemetry; playing its sound through the wheel");
+    (Mixer::game_audio_only(SampleReader::new(capture.queue())), Some(capture))
+}
+
+/// Whether this iteration stands in for telemetry on behalf of an audio
+/// session.
+///
+/// Telemetry always wins: a game that sends it gets the full set of
+/// effects, so a marked session neither opens while another game's stream
+/// is up nor keeps one fed. `active` is the running stream's game, if any.
+/// Strength zero opens nothing, as for any other game, and here that also
+/// means nothing is recorded.
+fn audio_session_tick(cfg: &Config, telemetry: bool, active: Option<&str>, marked: bool) -> bool {
+    marked
+        && !telemetry
+        && active.map_or(true, |game| game == audio_session::GAME_ID)
+        && wants_haptics(cfg, audio_session::GAME_ID)
+}
+
 struct Active {
     /// The wheel's TrueForce stream, or `None` for a lights-only session.
     ///
@@ -809,6 +837,7 @@ pub fn run(cfg: &Config) -> Result<()> {
 
     let mut active: Option<Active> = None;
     let mut decoders = Decoders::default();
+    let mut audio_sessions = audio_session::Watcher::new(crate::lease::dir());
     let mut next_open_attempt = Instant::now();
     let mut buf = [0u8; 2048];
 
@@ -857,8 +886,29 @@ pub fn run(cfg: &Config) -> Result<()> {
             }
         }
 
+        if audio_session_tick(
+            cfg,
+            latest.is_some(),
+            active.as_ref().map(|a| a.game),
+            audio_sessions.live(now),
+        ) {
+            latest = Some((audio_session::GAME_ID, Telemetry::default()));
+        }
+
         if let Some((id, tel)) = latest {
             if cfg.game_enabled(id) {
+                // The audio session's mixer has no telemetry effects in
+                // it, so a game that turns out to send telemetry after all
+                // gets a stream of its own, opened below.
+                if id != audio_session::GAME_ID
+                    && active.as_ref().is_some_and(|a| a.game == audio_session::GAME_ID)
+                {
+                    active = None;
+                    eprintln!(
+                        "logi-tf-sim: stream stop ({}): telemetry arrived ({id})",
+                        audio_session::GAME_ID
+                    );
+                }
                 match &mut active {
                     Some(a) => {
                         if a.game != id {
@@ -938,8 +988,12 @@ pub fn run(cfg: &Config) -> Result<()> {
                             // telemetry triple, which is the better feed
                             // and the narrower claim (see
                             // `leds::other_owner`); ours would fight it.
-                            let taken = if cfg.leds { crate::leds::other_owner() } else { None };
-                            let leds = match (cfg.leds, &taken, led_owner.as_deref()) {
+                            // An audio session has no revs to show, and a
+                            // strip it does not drive stays the game's.
+                            let audio_only = id == audio_session::GAME_ID;
+                            let want_leds = cfg.leds && !audio_only;
+                            let taken = if want_leds { crate::leds::other_owner() } else { None };
+                            let leds = match (want_leds, &taken, led_owner.as_deref()) {
                                 (false, _, _) | (_, Some(_), _) => None,
                                 (true, None, Some(owner)) => RevLeds::discover_for(owner),
                                 (true, None, None) => RevLeds::discover(),
@@ -954,7 +1008,8 @@ pub fn run(cfg: &Config) -> Result<()> {
                             if leds.is_some() {
                                 eprintln!("logi-tf-sim: driving the wheel's rev display");
                             }
-                            let (mixer, game_audio) = telemetry_mixer(cfg);
+                            let (mixer, game_audio) =
+                                if audio_only { audio_mixer() } else { telemetry_mixer(cfg) };
                             active = Some(Active {
                                 stream: Some(stream),
                                 game_gain: crate::game_gain::GameGain::new(
@@ -969,7 +1024,11 @@ pub fn run(cfg: &Config) -> Result<()> {
                                 samples: Vec::with_capacity(MAX_GEN_MS as usize * crate::synth::SAMPLES_PER_MS),
                                 last_captured: None,
                                 leds,
-                                screen: if cfg.screen { crate::screen::Screen::discover() } else { None },
+                                screen: if cfg.screen && !audio_only {
+                                    crate::screen::Screen::discover()
+                                } else {
+                                    None
+                                },
                                 gate: SilenceGate::default(),
                                 lease: Some(lease),
                                 lease_key,
@@ -1636,5 +1695,35 @@ mod game_audio_tests {
     fn turning_the_layer_up_starts_one_recording() {
         let fake = || Capture::start_with(|| Command::new("true"));
         assert!(telemetry_mixer_with(&with_game_audio(30), fake).1.is_some());
+    }
+
+    #[test]
+    fn an_audio_session_records_whatever_the_layers_gain_says() {
+        let fake = || Capture::start_with(|| std::process::Command::new("true"));
+        assert!(audio_mixer_with(fake).1.is_some());
+    }
+
+    #[test]
+    fn an_audio_session_stands_in_only_where_telemetry_is_absent() {
+        let cfg = Config::default();
+        let id = audio_session::GAME_ID;
+        assert!(audio_session_tick(&cfg, false, None, true), "opens a session");
+        assert!(audio_session_tick(&cfg, false, Some(id), true), "and keeps it fed");
+        assert!(!audio_session_tick(&cfg, false, None, false), "no marker, no session");
+        assert!(!audio_session_tick(&cfg, true, Some(id), true), "telemetry wins");
+        assert!(
+            !audio_session_tick(&cfg, false, Some("forza-horizon"), true),
+            "a telemetry stream between packets is not fed by the marker"
+        );
+    }
+
+    #[test]
+    fn an_audio_session_at_strength_zero_records_nothing() {
+        let mut cfg = Config::default();
+        cfg.games.insert(
+            audio_session::GAME_ID.into(),
+            crate::config::GameConfig { enabled: true, intensity: 0 },
+        );
+        assert!(!audio_session_tick(&cfg, false, None, true));
     }
 }

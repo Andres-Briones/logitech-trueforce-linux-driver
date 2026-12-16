@@ -56,7 +56,8 @@ config: ~/.config/logi-wheel/tf-sim.conf (key=value)
   g923.ffb_invert=0|1 (G923 FFB-mirror sign, hardware-calibrated; default
   1/inverted, set 0 only if your unit pushes the wrong way)
   (game ids: dirt-rally-2, codemasters, ams2-pcars2, f1, beamng, ea-wrc,
-  forza-horizon, relay)";
+  forza-horizon, relay, and game-audio for a game with no telemetry that
+  logi-launch was told to play the sound of: games.conf, audio=1)";
 
 /// Parsed `capture` subcommand arguments.
 #[derive(Debug, PartialEq, Eq, Clone)]

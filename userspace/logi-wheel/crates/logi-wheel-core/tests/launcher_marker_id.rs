@@ -42,3 +42,20 @@ fn the_launcher_names_the_marker_the_way_the_daemon_reads_it() {
         assert!(!launcher_rule(id).is_empty());
     }
 }
+
+/// The audio-session marker is `audio.<pid>` on both sides
+/// (logi-tf-sim's audio_session::marker_path_in).
+#[test]
+fn the_launcher_names_the_audio_marker_the_way_the_daemon_reads_it() {
+    let script = repo().join("tools/logi-launch.sh");
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "source <(sed -n '/^audio_marker_name()/p' '{}'); audio_marker_name 4242",
+            script.display()
+        ))
+        .output()
+        .expect("run bash");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "audio.4242");
+}

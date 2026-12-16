@@ -32,7 +32,9 @@
 //!   (see [`crate::game_audio`]).
 //! - `port.codemasters` (also serves modern F1 and EA Sports WRC),
 //!   `port.pcars`, `port.beamng`, `port.forza`, `port.relay`: UDP listen ports
-//! - `game.<id>.enabled` (0/1), `game.<id>.intensity` (0-100)
+//! - `game.<id>.enabled` (0/1), `game.<id>.intensity` (0-100). The id
+//!   `game-audio` is the session a game with no telemetry gets (see
+//!   [`crate::audio_session`]).
 //! - `g923.ffb_invert` (0/1): sign flag for the G923 FFB mirror (see
 //!   [`crate::g923::Sign`]); hardware-calibrated on a c266, defaults to 1
 //!   (inverted). Set to 0 only if a given unit turns out to push the

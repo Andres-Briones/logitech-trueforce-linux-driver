@@ -59,6 +59,17 @@ still best left off. In Forza Horizon the cylinder count comes from the
 game; elsewhere it is the `cylinders` setting. Whether the layer is worth
 keeping is an open question; reports are welcome.
 
+**Experimental: simulated TrueForce for games with no telemetry.** Some
+games send nothing a haptics daemon can read; TrackMania is one. For those
+the game-audio layer can now run on its own: while the game runs, the
+wheel plays the band from 30 to 250 Hz of what the computer is playing.
+With no revs to follow, that is everything down there, so turn the game's
+music off. Ask for it per game with a line in
+`~/.config/logi-wheel/games.conf`, `<appid> audio=1`, and keep
+`logi-launch %command%` as the launch options. Its strength is
+`game.game-audio.intensity` in `tf-sim.conf`. Nothing is recorded outside
+such a session. Not yet driven on a wheel; reports are welcome.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to

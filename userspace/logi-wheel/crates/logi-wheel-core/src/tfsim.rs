@@ -864,6 +864,9 @@ pub const DAEMON_GAME_IDS: &[&str] = &[
     "beamng",
     "ea-wrc",
     "forza-horizon",
+    // Not a parser: the session a game with no telemetry gets, playing
+    // its own sound (logi-tf-sim's `audio_session`).
+    "game-audio",
     // Shared-memory and plugin sources, each carrying its own id on the
     // relay wire so a truck sim and a GT car do not share one intensity.
     // `relay` remains the fallback for a sender this build does not know.

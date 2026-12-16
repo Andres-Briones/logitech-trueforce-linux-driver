@@ -1285,13 +1285,19 @@ impl AutoLevel {
 /// engine it carries is the game's engine rather than a synthesized one,
 /// picked out of whatever else is audible (other cars, the radio, a voice
 /// chat) by following the revs: see [`EngineFollower`].
+///
+/// A game that sends no telemetry has no revs to follow. For one of those
+/// the layer plays the whole band ([`GameAudio::whole_band`]): everything
+/// the game is playing down there, its music included, which is the price
+/// of having nothing else to go by.
 pub struct GameAudio {
     source: SampleReader,
     scratch: Vec<f32>,
     /// The cylinder count to assume when telemetry does not carry one.
     cylinders: u8,
     band: BandPass,
-    engine: EngineFollower,
+    /// `None` plays the whole band.
+    engine: Option<EngineFollower>,
     level: AutoLevel,
     fade: OnePole,
 }
@@ -1307,10 +1313,16 @@ impl GameAudio {
             scratch: Vec::new(),
             cylinders,
             band: BandPass::default(),
-            engine: EngineFollower::default(),
+            engine: Some(EngineFollower::default()),
             level: AutoLevel::new(),
             fade: OnePole::default(),
         }
+    }
+
+    /// The layer for a game with no telemetry: the band as recorded, with
+    /// no engine to pick out of it.
+    pub fn whole_band(source: SampleReader) -> Self {
+        GameAudio { engine: None, ..Self::new(source, 0) }
     }
 }
 
@@ -1320,11 +1332,12 @@ impl Effect for GameAudio {
     }
 
     fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+        let Some(engine) = &mut self.engine else { return };
         let cylinders = if tel.cylinders > 0 { tel.cylinders } else { self.cylinders };
         // The real firing rate, whatever `pitch` does to the synthesized
         // note: this has to land on the sound the game is making.
         let firing = if tel.rpm > 0.0 { firing_frequency(tel.rpm, cylinders, 1.0) } else { 0.0 };
-        self.engine.tune(firing);
+        engine.tune(firing);
     }
 
     fn render(&mut self, out: &mut [f32], gain: f32) {
@@ -1338,7 +1351,11 @@ impl Effect for GameAudio {
             let present = i < got;
             let band = self.band.step(*x);
             let boost = self.level.observe(band);
-            let levelled = self.engine.step(band) * boost;
+            let kept = match &mut self.engine {
+                Some(engine) => engine.step(band),
+                None => band,
+            };
+            let levelled = kept * boost;
             let fade = self.fade.step(if present { 1.0 } else { 0.0 }, a);
             *slot += levelled.clamp(-1.0, 1.0) * fade * gain;
         }
@@ -1398,6 +1415,25 @@ impl Mixer {
     pub fn with_game_audio(mut self, source: SampleReader, cylinders: u8) -> Self {
         self.effects.push(Box::new(GameAudio::new(source, cylinders)));
         self
+    }
+
+    /// The game's sound and nothing else, for a game that sends no
+    /// telemetry ([`GameAudio::whole_band`]).
+    ///
+    /// The layer plays at full gain whatever `effect_game_audio` says.
+    /// That key balances the layer against the telemetry effects and is
+    /// off unless set; here there is nothing to balance against, and a
+    /// session somebody asked for must not come up silent. The session's
+    /// strength is its `game.<id>.intensity`.
+    pub fn game_audio_only(source: SampleReader) -> Self {
+        let mut gains = EffectGains::default();
+        gains.set(EffectId::GameAudio, 100);
+        Mixer {
+            effects: vec![Box::new(GameAudio::whole_band(source))],
+            gains,
+            continuous: Vec::new(),
+            transient: Vec::new(),
+        }
     }
 
     /// Render `count` samples for `tel` into `out`, replacing its contents.
@@ -2138,6 +2174,20 @@ mod tests {
         let (engine, radio) = (level(RUNNING_HZ), level(RUNNING_HZ * 1.25));
         assert!(engine > 0.1, "the engine's own line plays: {engine}");
         assert!(radio < engine * 0.15, "a tone between the lines: {radio} against {engine}");
+    }
+
+    #[test]
+    fn a_game_without_telemetry_gets_the_whole_band() {
+        // No revs, where the engine follower plays nothing, and no gains
+        // set, where the layer's own default is zero.
+        let level = |hz: f32| {
+            let queue = SampleQueue::new();
+            let mut mixer = Mixer::game_audio_only(SampleReader::new(queue.clone()));
+            rms(&play(&mut mixer, &queue, &Telemetry::default(), hz, 2000)[4000..])
+        };
+        let (low, mid) = (level(60.0), level(170.0));
+        assert!(low > 0.1 && mid > 0.1, "the band plays wherever the sound is: {low}, {mid}");
+        assert!(level(1500.0) < low * 0.2, "and still not what is above it");
     }
 
     #[test]

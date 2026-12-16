@@ -20,6 +20,8 @@
 //! - [`g923`]: TrueForce for the Logitech G923, which libtrueforce does not
 //!   recognize; discovery, packet building, and the FFB-mirror/idle state
 //!   machine live here instead.
+//! - [`audio_session`]: the launcher's marker for a game that sends no
+//!   telemetry, which gets a session playing its own sound instead.
 //! - [`game_audio`]: records what the machine's audio output is playing, for
 //!   the layer that plays the game's own sound through the wheel.
 //! - [`lease`]: the per-wheel streaming lease, so two of our own streamers
@@ -34,6 +36,7 @@
 //! - [`capture`]: the `capture` subcommand, for recording an unsupported
 //!   game's raw telemetry so its wire format can be added later.
 
+pub mod audio_session;
 pub mod beamng;
 pub mod capture;
 pub mod codemasters;
