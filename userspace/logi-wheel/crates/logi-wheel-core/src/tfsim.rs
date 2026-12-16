@@ -97,7 +97,8 @@ pub struct Effect {
     /// only engine speed, redline, throttle and road speed; the gear, the
     /// pedals and the ABS and traction lamps come from OutGauge, which among
     /// the games here means BeamNG; Forza Horizon's Data Out adds the gear,
-    /// wheel slip and the road surface, and no lamps. So a layer can be
+    /// wheel slip, the road surface, jumps and impacts, and no lamps. So a
+    /// layer can be
     /// genuinely implemented and genuinely fed, and still do nothing at all
     /// in the game the person
     /// reading the slider actually plays. Saying which is the difference
@@ -172,16 +173,16 @@ pub const EFFECTS: &[Effect] = &[
         label: "Airborne",
         blurb: "How far the road quiets with the wheels off the ground.",
         default_gain: 85,
-        fed: false,
-        note: "No game we read sends this yet, so it stays silent.",
+        fed: true,
+        note: "Only Forza Horizon sends this today; silent in the other games.",
     },
     Effect {
         key: "collision",
         label: "Impacts",
         blurb: "A hit when the car strikes something.",
         default_gain: 80,
-        fed: false,
-        note: "No game we read sends this yet, so it stays silent.",
+        fed: true,
+        note: "Only Forza Horizon sends this today; silent in the other games.",
     },
     Effect {
         key: "drs",

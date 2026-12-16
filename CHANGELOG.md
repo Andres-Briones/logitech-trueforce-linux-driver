@@ -15,16 +15,26 @@ then HUD and Gameplay, turn Data Out on, and set the IP address to
 number is the daemon's own; change it with `port.forza=` in `tf-sim.conf`
 if something else on your machine already uses it.
 
-Data Out also carries the gear, wheel slip and the road surface, so gear
-shifts, traction loss and, for the first time in any game, the road
-surface layer have a source here. It has no pit limiter, ABS lamp, impact
-or DRS, so those layers stay silent.
+Data Out also carries the gear, wheel slip, the road surface, the
+suspension and the car's acceleration. So gear shifts and traction loss
+work here, and three layers have a source for the first time in any game:
+the road surface, airborne (the road goes quiet while all four wheels are
+off the ground) and impacts (a thump when you hit something or land a
+jump). It has no pit limiter, ABS lamp or DRS, so those layers stay
+silent.
 
-This is written from the packet layout Forza publishes for Horizon 6 and
-has not yet been driven on a wheel by the project. Reports are welcome,
-in particular on how strong the road surface and traction layers feel,
-since Forza does not document a range for either value. Forza Motorsport
-sends a different packet and is not read.
+The rev limiter needed its own handling. Forza Horizon cuts the engine at
+about 92 to 95 percent of the redline it reports, depending on the car, so
+the usual "at the redline" test never found it. The daemon now recognises
+the limiter by the way the revs bounce at full throttle.
+
+The decoder was checked and tuned against recordings of Horizon 6 driven
+on a G923: a jump, a crash, the limiter and wheelspin each show up where
+they happened. Traction loss counts only a spinning driven wheel, not a
+wheel locked under braking, and builds up over a wider range of slip than
+Forza's own scale suggests. Reports are still welcome on how strong the
+layers feel, and from Horizon 5, which sends the same packet but was not
+recorded. Forza Motorsport sends a different packet and is not read.
 
 ## 0.43.6 - 2026-12-08
 

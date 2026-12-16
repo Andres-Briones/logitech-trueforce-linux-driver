@@ -633,14 +633,16 @@ fn poll_sockets(socks: &[&UdpSocket]) {
     unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, POLL_TIMEOUT_MS) };
 }
 
-/// The stateful telemetry decoders. Only the formats that omit a redline
-/// (`f1`, `beamng`) need state; the rest parse purely per packet. Held
-/// across iterations so their running `max_rpm` survives, and reset when a
-/// stream is torn down so a new session re-learns.
+/// The stateful telemetry decoders. The formats that omit a redline
+/// (`f1`, `beamng`) learn one, and `forza` watches consecutive packets
+/// for its rev limiter and for impacts; the rest parse purely per packet.
+/// Held across iterations so what they have learned survives, and reset
+/// when a stream is torn down so a new session re-learns.
 #[derive(Default)]
 struct Decoders {
     f1: f1::Decoder,
     beamng: beamng::Decoder,
+    forza: forza::Decoder,
 }
 
 impl Decoders {
@@ -654,10 +656,11 @@ impl Decoders {
             .or_else(|| wrc::parse(pkt))
     }
 
-    /// Forget every learned redline (called when a stream is torn down).
+    /// Forget everything learned (called when a stream is torn down).
     fn reset(&mut self) {
         self.f1.reset();
         self.beamng.reset();
+        self.forza.reset();
     }
 }
 
@@ -801,7 +804,7 @@ pub fn run(cfg: &Config) -> Result<()> {
         drain(&cm_sock, &mut buf, |p| decoders.parse_codemasters_port(p), &mut latest);
         drain(&pc_sock, &mut buf, pcars::parse, &mut latest);
         drain(&bn_sock, &mut buf, |p| decoders.beamng.parse(p), &mut latest);
-        drain(&fz_sock, &mut buf, forza::parse, &mut latest);
+        drain(&fz_sock, &mut buf, |p| decoders.forza.parse(p), &mut latest);
         if let Some(listener) = &relay_sock {
             listener.drain(&mut buf, |pkt, peer| {
                 if let Some(sample) = relay::parse(pkt) {
