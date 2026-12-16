@@ -20,6 +20,8 @@
 //! - [`g923`]: TrueForce for the Logitech G923, which libtrueforce does not
 //!   recognize; discovery, packet building, and the FFB-mirror/idle state
 //!   machine live here instead.
+//! - [`game_audio`]: records what the machine's audio output is playing, for
+//!   the layer that plays the game's own sound through the wheel.
 //! - [`lease`]: the per-wheel streaming lease, so two of our own streamers
 //!   never take turns on the wheel's one-packet-per-millisecond endpoint.
 //! - [`leds`]: the rev-display feeder (`wheel_rev_level` via sysfs).
@@ -43,6 +45,7 @@ pub mod f1;
 pub mod forza;
 pub mod ffb_keepalive;
 pub mod g923;
+pub mod game_audio;
 /// The running game's own force-feedback strength, so the synthesized
 /// haptics obey the same slider its forces do.
 pub mod game_gain;

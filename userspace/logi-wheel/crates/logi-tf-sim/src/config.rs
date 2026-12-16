@@ -24,9 +24,12 @@
 //! - `effect_<name>` (0-100): gain for one layer, where `<name>` is one of
 //!   `engine`, `rev_limiter`, `pit_limiter`, `gear_shift`, `abs`,
 //!   `traction_loss`, `wheel_lock`, `road_bumps`, `water`, `airborne`,
-//!   `collision`, `drs`. 0 silences that layer alone. `effect_airborne` is a depth rather than a
+//!   `collision`, `drs`, `game_audio`. 0 silences that layer alone. `effect_airborne` is a depth rather than a
 //!   level: it sets how far the road is quieted with the wheels off the
 //!   ground. See [`crate::effects`].
+//!   `effect_game_audio` is 0 unless set: it plays the low band of the
+//!   game's own sound, which means recording the machine's audio output
+//!   (see [`crate::game_audio`]).
 //! - `port.codemasters` (also serves modern F1 and EA Sports WRC),
 //!   `port.pcars`, `port.beamng`, `port.forza`, `port.relay`: UDP listen ports
 //! - `game.<id>.enabled` (0/1), `game.<id>.intensity` (0-100)

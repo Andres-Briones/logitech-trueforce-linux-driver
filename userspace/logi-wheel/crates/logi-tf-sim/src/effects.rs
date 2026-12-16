@@ -23,6 +23,11 @@
 //! supplies it. It is implemented rather than deferred because the missing
 //! part is a decoder field, not the effect.
 //!
+//! One layer is not telemetry at all: [`GameAudio`] plays the low band of
+//! the game's own sound, recorded from the audio output. It is off unless
+//! its gain is raised, and the mixer has it only when the daemon hands it
+//! a recording ([`Mixer::with_game_audio`]).
+//!
 //! ## Two layers, not one sum
 //!
 //! Most effects add. Airborne does not: with the wheels off the ground there
@@ -82,6 +87,7 @@
 //! motor moving a rim with real inertia, and the frequencies a driver feels
 //! through it are tens of hertz. Every constant below is chosen in that band.
 
+use crate::game_audio::SampleReader;
 use crate::synth::{EngineNote, EngineSynth, SAMPLE_RATE_HZ};
 use crate::telemetry::Telemetry;
 
@@ -100,11 +106,12 @@ pub enum EffectId {
     Airborne,
     Collision,
     Drs,
+    GameAudio,
 }
 
 impl EffectId {
     /// Every effect, in mix order.
-    pub const ALL: [EffectId; 12] = [
+    pub const ALL: [EffectId; 13] = [
         EffectId::Engine,
         EffectId::RevLimiter,
         EffectId::PitLimiter,
@@ -117,6 +124,7 @@ impl EffectId {
         EffectId::Airborne,
         EffectId::Collision,
         EffectId::Drs,
+        EffectId::GameAudio,
     ];
 
     /// The config key suffix, as in `effect_rev_limiter`.
@@ -134,6 +142,7 @@ impl EffectId {
             EffectId::Airborne => "airborne",
             EffectId::Collision => "collision",
             EffectId::Drs => "drs",
+            EffectId::GameAudio => "game_audio",
         }
     }
 
@@ -163,6 +172,9 @@ impl EffectId {
             EffectId::RoadBumps => 40,
             EffectId::Water => 40,
             EffectId::Drs => 40,
+            // Off until asked for: it records what the machine is playing,
+            // which nobody should find out from their wheel.
+            EffectId::GameAudio => 0,
         }
     }
 }
@@ -1082,6 +1094,138 @@ impl Effect for Water {
     }
 }
 
+/// Per-sample coefficient for a one-pole filter with its corner at `hz`.
+fn corner_for(hz: f32) -> f32 {
+    (1.0 - (-std::f32::consts::TAU * hz / SAMPLE_RATE_HZ).exp()).clamp(0.0, 1.0)
+}
+
+/// The band of the game's sound worth sending to a rim.
+///
+/// Below [`GAME_AUDIO_LOW_HZ`] is where a signal stops vibrating the wheel
+/// and starts steering it (see the module note), and a recording can sit
+/// on a constant offset that would be a steady pull. Above
+/// [`GAME_AUDIO_HIGH_HZ`] a motor turning a rim reproduces little, and what
+/// it does reproduce is heard as a buzz rather than felt. A recording of
+/// Forza Horizon 6 being driven had 84% of its energy between the two.
+#[derive(Debug, Clone, Copy, Default)]
+struct BandPass {
+    low: OnePole,
+    high: [OnePole; 2],
+}
+
+const GAME_AUDIO_LOW_HZ: f32 = 30.0;
+const GAME_AUDIO_HIGH_HZ: f32 = 250.0;
+
+impl BandPass {
+    fn step(&mut self, x: f32) -> f32 {
+        let band = x - self.low.step(x, corner_for(GAME_AUDIO_LOW_HZ));
+        // Two stages on the high side: the recording carries everything up
+        // to the stream's Nyquist, and one stage leaves a quarter of it.
+        let a = corner_for(GAME_AUDIO_HIGH_HZ);
+        let once = self.high[0].step(band, a);
+        self.high[1].step(once, a)
+    }
+}
+
+/// Slow automatic level: brings whatever arrives to [`AUTO_LEVEL_RMS`].
+///
+/// The game's volume slider, the mixer's and the car's own loudness all
+/// scale the recording, and none of them should set a force. Slow, so
+/// that it follows those and leaves the difference between cruising and
+/// a crash alone.
+#[derive(Debug, Clone, Copy)]
+struct AutoLevel {
+    /// Running mean of the squared signal.
+    power: f32,
+}
+
+/// The level the layer settles at before its gain, as RMS of full scale.
+const AUTO_LEVEL_RMS: f32 = 0.25;
+/// Time constant of the level estimate, in milliseconds.
+const AUTO_LEVEL_MS: f32 = 500.0;
+/// The most a quiet recording is amplified. Bounded so that near-silence
+/// stays near-silence instead of becoming its own noise floor at force.
+const AUTO_LEVEL_MAX_BOOST: f32 = 20.0;
+/// Squared level below which a sample is silence and teaches the estimate
+/// nothing. Without it a quiet moment winds the boost up to its limit and
+/// the next sound arrives at that.
+const AUTO_LEVEL_SILENCE: f32 = 1e-8;
+
+impl AutoLevel {
+    fn new() -> Self {
+        // Start as if the recording were already at the target, so the
+        // first second plays as recorded and is corrected from there. A
+        // recording cannot exceed full scale, so neither can that.
+        AutoLevel { power: AUTO_LEVEL_RMS * AUTO_LEVEL_RMS }
+    }
+
+    fn step(&mut self, x: f32) -> f32 {
+        let p = x * x;
+        if p > AUTO_LEVEL_SILENCE {
+            // Not `OnePole`: its snap is sized for amplitudes and would
+            // swallow a squared one.
+            self.power += (p - self.power) * smoothing_for(AUTO_LEVEL_MS);
+        }
+        let boost = (AUTO_LEVEL_RMS / self.power.sqrt().max(1e-6)).min(AUTO_LEVEL_MAX_BOOST);
+        x * boost
+    }
+}
+
+/// The low band of the game's own sound, played through the rim.
+///
+/// The one layer that does not come from telemetry: its input is a
+/// recording of the machine's audio output ([`crate::game_audio`]). The
+/// engine it carries is the game's engine rather than a synthesized one,
+/// along with whatever else is audible, wanted or not: other cars, the
+/// radio, a voice chat.
+pub struct GameAudio {
+    source: SampleReader,
+    scratch: Vec<f32>,
+    band: BandPass,
+    level: AutoLevel,
+    fade: OnePole,
+}
+
+/// How fast the layer fades out when the recording runs dry and back in
+/// when it returns, in milliseconds.
+const GAME_AUDIO_FADE_MS: f32 = 10.0;
+
+impl GameAudio {
+    pub fn new(source: SampleReader) -> Self {
+        GameAudio {
+            source,
+            scratch: Vec::new(),
+            band: BandPass::default(),
+            level: AutoLevel::new(),
+            fade: OnePole::default(),
+        }
+    }
+}
+
+impl Effect for GameAudio {
+    fn id(&self) -> EffectId {
+        EffectId::GameAudio
+    }
+
+    fn update(&mut self, _tel: &Telemetry, _block_ms: f32) {}
+
+    fn render(&mut self, out: &mut [f32], gain: f32) {
+        self.scratch.clear();
+        self.scratch.resize(out.len(), 0.0);
+        let got = self.source.read(&mut self.scratch);
+        let a = smoothing_for(GAME_AUDIO_FADE_MS);
+        for (i, (slot, x)) in out.iter_mut().zip(&self.scratch).enumerate() {
+            // Past `got` the input is zeros, so the filters ring down on
+            // their own and the fade takes the rest to exactly nothing.
+            let present = i < got;
+            let band = self.band.step(*x);
+            let levelled = self.level.step(band);
+            let fade = self.fade.step(if present { 1.0 } else { 0.0 }, a);
+            *slot += levelled.clamp(-1.0, 1.0) * fade * gain;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // Mixer
 // ---------------------------------------------------------------------
@@ -1126,6 +1270,15 @@ impl Mixer {
             continuous: Vec::new(),
             transient: Vec::new(),
         }
+    }
+
+    /// Add the game-audio layer, playing what `source` delivers.
+    ///
+    /// Separate from [`new`](Self::new) because this layer needs a running
+    /// recording as well as telemetry, and only the daemon has one to give.
+    pub fn with_game_audio(mut self, source: SampleReader) -> Self {
+        self.effects.push(Box::new(GameAudio::new(source)));
+        self
     }
 
     /// Render `count` samples for `tel` into `out`, replacing its contents.
@@ -1702,5 +1855,122 @@ mod tests {
         let mut g = EffectGains::default();
         g.set(EffectId::Engine, 250);
         assert_eq!(g.get(EffectId::Engine), 100);
+    }
+
+    // -----------------------------------------------------------------
+    // Game audio
+    // -----------------------------------------------------------------
+
+    use crate::game_audio::SampleQueue;
+
+    fn rms(buf: &[f32]) -> f32 {
+        (buf.iter().map(|s| s * s).sum::<f32>() / buf.len().max(1) as f32).sqrt()
+    }
+
+    /// `n` samples of a sine at `hz`, starting at sample `from`.
+    fn tone(hz: f32, amp: f32, from: usize, n: usize) -> Vec<f32> {
+        (from..from + n)
+            .map(|i| amp * (std::f32::consts::TAU * hz * i as f32 / SAMPLE_RATE_HZ).sin())
+            .collect()
+    }
+
+    /// A mixer whose only audible layer is game audio (plus the airborne
+    /// duck at full depth), and the queue its recording arrives on.
+    fn game_audio_mixer() -> (Mixer, SampleQueue) {
+        let queue = SampleQueue::new();
+        let mut gains = only(EffectId::GameAudio, 100);
+        gains.set(EffectId::Airborne, 100);
+        let mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, gains)
+            .with_game_audio(SampleReader::new(queue.clone()));
+        (mixer, queue)
+    }
+
+    /// Record and render `ms` of a 100 Hz tone, 10 ms at a time, the way
+    /// the recorder thread and the daemon's loop take turns.
+    fn play(mixer: &mut Mixer, queue: &SampleQueue, tel: &Telemetry, amp: f32, ms: usize) -> Vec<f32> {
+        let block = 10 * crate::synth::SAMPLES_PER_MS;
+        let mut all = Vec::new();
+        let mut buf = Vec::new();
+        for i in 0..ms / 10 {
+            queue.push(&tone(100.0, amp, i * block, block));
+            mixer.render(tel, 1.0, block, &mut buf);
+            all.extend_from_slice(&buf);
+        }
+        all
+    }
+
+    #[test]
+    fn the_game_audio_band_keeps_a_rumble_and_drops_a_whine_and_an_offset() {
+        let through = |input: Vec<f32>| {
+            let mut band = BandPass::default();
+            let out: Vec<f32> = input.into_iter().map(|x| band.step(x)).collect();
+            peak(&out[out.len() / 2..])
+        };
+        let rumble = through(tone(100.0, 1.0, 0, 8000));
+        let whine = through(tone(1000.0, 1.0, 0, 8000));
+        let offset = through(vec![1.0; 8000]);
+        assert!(rumble > 0.7, "100 Hz came through at {rumble}");
+        assert!(whine < 0.1, "1 kHz came through at {whine}");
+        assert!(offset < 0.001, "a constant came through at {offset}");
+    }
+
+    #[test]
+    fn the_automatic_level_brings_quiet_and_loud_recordings_to_the_same_place() {
+        for amp in [0.02, 0.8] {
+            let mut level = AutoLevel::new();
+            let out: Vec<f32> =
+                tone(100.0, amp, 0, 20_000).into_iter().map(|x| level.step(x)).collect();
+            let settled = rms(&out[16_000..]);
+            assert!(
+                (settled - AUTO_LEVEL_RMS).abs() < 0.03,
+                "amplitude {amp} settled at {settled}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quiet_moment_does_not_wind_the_level_up() {
+        let mut level = AutoLevel::new();
+        let before: Vec<f32> =
+            tone(100.0, 0.05, 0, 20_000).into_iter().map(|x| level.step(x)).collect();
+        for _ in 0..20_000 {
+            level.step(0.0);
+        }
+        let after: Vec<f32> =
+            tone(100.0, 0.05, 0, 400).into_iter().map(|x| level.step(x)).collect();
+        let (was, is) = (peak(&before[19_600..]), peak(&after));
+        assert!((is - was).abs() < was * 0.05, "came back at {is}, was {was}");
+    }
+
+    #[test]
+    fn game_audio_plays_while_the_recording_flows_and_fades_out_when_it_stops() {
+        let (mut mixer, queue) = game_audio_mixer();
+        let playing = play(&mut mixer, &queue, &running(), 0.3, 1000);
+        assert!(peak(&playing[2000..]) > 0.1, "the tone is in the mix");
+
+        // The recorder stalls. What is left plays out, then nothing: no
+        // held sample, no replay of the last block.
+        let after = run(&mut mixer, &running(), 30, 10);
+        assert!(peak(&after[..40]) > 0.05, "the cushion still plays");
+        assert!(after[800..].iter().all(|s| *s == 0.0), "then exact silence");
+        let step = after.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        let usual = playing[2000..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        assert!(step < usual * 2.0, "running dry clicked: {step} against {usual} while playing");
+    }
+
+    #[test]
+    fn game_audio_goes_quiet_with_the_road_while_airborne() {
+        let (mut mixer, queue) = game_audio_mixer();
+        let on_road = rms(&play(&mut mixer, &queue, &running(), 0.3, 1000)[2000..]);
+        let aloft = Telemetry { airborne: true, ..running() };
+        play(&mut mixer, &queue, &aloft, 0.3, 400); // let the duck ramp in
+        let flying = rms(&play(&mut mixer, &queue, &aloft, 0.3, 200));
+        assert!(flying < on_road * 0.1, "still playing aloft: {flying} vs {on_road}");
+    }
+
+    #[test]
+    fn a_mixer_that_was_given_no_recording_has_no_game_audio() {
+        let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::GameAudio, 100));
+        assert!(run(&mut mixer, &running(), 50, 10).iter().all(|s| *s == 0.0));
     }
 }

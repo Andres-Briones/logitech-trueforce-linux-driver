@@ -208,6 +208,14 @@ pub const EFFECTS: &[Effect] = &[
         fed: false,
         note: "No game we read sends this yet, so it stays silent.",
     },
+    Effect {
+        key: "game_audio",
+        label: "Game audio",
+        blurb: "The low end of the game's own sound, played through the rim.",
+        default_gain: 0,
+        fed: true,
+        note: "Off by default. Needs PipeWire, and plays everything the computer is playing.",
+    },
 ];
 
 /// Look up a layer by its config key.

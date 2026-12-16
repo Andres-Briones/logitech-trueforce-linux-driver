@@ -608,9 +608,16 @@ to add a game yourself, are in [docs/LAUNCH_OPTIONS.md](docs/LAUNCH_OPTIONS.md).
   The same settings live in `tf-sim.conf` as `effects=0/1` and
   `effect_<layer>=0-100`, where `<layer>` is one of `engine`, `rev_limiter`,
   `pit_limiter`, `gear_shift`, `abs`, `traction_loss`, `wheel_lock`,
-  `road_bumps`, `water`, `airborne`, `collision`, `drs`. `effect_airborne`
-  is a depth rather than a level: it sets how far the road is quieted with
-  the wheels off the ground.
+  `road_bumps`, `water`, `airborne`, `collision`, `drs`, `game_audio`.
+  `effect_airborne` is a depth rather than a level: it sets how far the
+  road is quieted with the wheels off the ground.
+
+  One layer does not come from telemetry. **Game audio** (`game_audio`)
+  plays the low end of the game's own sound through the rim, so the engine
+  you feel is the one you hear. It is experimental and off until you raise
+  its level. It needs PipeWire (`pw-record`), and it plays everything the
+  computer is playing, so music and voice chat come through as well.
+
   Only the engine layer is hardware-validated so far. If something feels
   wrong, turn that one layer down, and please say so in an issue.
 
