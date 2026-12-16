@@ -75,6 +75,13 @@ such a session. Not yet driven on a wheel; reports are welcome.
 wheel's rotation when that game starts and puts the previous value back
 when it exits.
 
+**Pedals and centring per game.** `pedals=combined` in a `games.conf` line
+puts both pedals on one axis for that game, for games that read a released
+pedal as a stick held hard over (in TrackMania the brake accelerated and
+half the throttle braked). `centering=<0-100>` turns on the wheel's own
+centring spring for a game that sends none (G923). Both are put back when
+the game exits.
+
 ## 0.43.6 - 2026-12-08
 
 **The rev light settings are in both apps.** 0.43.5 added shift lights to
