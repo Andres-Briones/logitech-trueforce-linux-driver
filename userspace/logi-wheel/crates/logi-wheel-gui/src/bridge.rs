@@ -2971,10 +2971,14 @@ mod tests {
                 continue;
             }
             // A note that does not name a game, or say there is none, tells
-            // the reader nothing they can act on.
+            // the reader nothing they can act on. Game audio comes from no
+            // game's telemetry, so its note names what it needs instead.
             let n = row.note.to_string();
             assert!(
-                n.contains("BeamNG") || n.contains("Forza") || n.contains("No game"),
+                n.contains("BeamNG")
+                    || n.contains("Forza")
+                    || n.contains("No game")
+                    || n.contains("PipeWire"),
                 "{}'s note names no source: {n}",
                 row.key
             );
