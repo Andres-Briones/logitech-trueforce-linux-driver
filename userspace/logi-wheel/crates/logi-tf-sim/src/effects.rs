@@ -13,15 +13,15 @@
 //! channel to the value meaning "not happening", so an effect whose input no
 //! format supplies produces silence rather than a guess. That is deliberate:
 //! it lets the whole set ship now and light up per format as the decoders
-//! learn to fill the channels, instead of holding all ten back for the
+//! learn to fill the channels, instead of holding them all back for the
 //! slowest one.
 //!
 //! Today OutGauge (BeamNG and anything else speaking it) feeds the engine,
-//! both limiters, gear shifts, ABS and traction. Nothing yet feeds surface
-//! roughness, impacts, airborne or DRS, so [`RoadBumps`], [`Collision`],
-//! [`Airborne`] and [`Drs`] are silent everywhere until a decoder supplies
-//! them. They are implemented rather than deferred because the missing part
-//! is a decoder field, not the effect.
+//! both limiters, gear shifts, ABS and traction, and Forza Horizon feeds
+//! the surface, impacts, airborne, locked wheels and standing water.
+//! Nothing yet feeds DRS, so [`Drs`] is silent everywhere until a decoder
+//! supplies it. It is implemented rather than deferred because the missing
+//! part is a decoder field, not the effect.
 //!
 //! ## Two layers, not one sum
 //!
@@ -94,7 +94,9 @@ pub enum EffectId {
     GearShift,
     Abs,
     TractionLoss,
+    WheelLock,
     RoadBumps,
+    Water,
     Airborne,
     Collision,
     Drs,
@@ -102,14 +104,16 @@ pub enum EffectId {
 
 impl EffectId {
     /// Every effect, in mix order.
-    pub const ALL: [EffectId; 10] = [
+    pub const ALL: [EffectId; 12] = [
         EffectId::Engine,
         EffectId::RevLimiter,
         EffectId::PitLimiter,
         EffectId::GearShift,
         EffectId::Abs,
         EffectId::TractionLoss,
+        EffectId::WheelLock,
         EffectId::RoadBumps,
+        EffectId::Water,
         EffectId::Airborne,
         EffectId::Collision,
         EffectId::Drs,
@@ -124,7 +128,9 @@ impl EffectId {
             EffectId::GearShift => "gear_shift",
             EffectId::Abs => "abs",
             EffectId::TractionLoss => "traction_loss",
+            EffectId::WheelLock => "wheel_lock",
             EffectId::RoadBumps => "road_bumps",
+            EffectId::Water => "water",
             EffectId::Airborne => "airborne",
             EffectId::Collision => "collision",
             EffectId::Drs => "drs",
@@ -153,7 +159,9 @@ impl EffectId {
             EffectId::Abs => 60,
             EffectId::PitLimiter => 50,
             EffectId::TractionLoss => 50,
+            EffectId::WheelLock => 50,
             EffectId::RoadBumps => 40,
+            EffectId::Water => 40,
             EffectId::Drs => 40,
         }
     }
@@ -932,6 +940,148 @@ impl Effect for Drs {
     }
 }
 
+/// The judder of a tyre that has stopped turning and is being dragged.
+pub struct WheelLock {
+    amount: f32,
+    smooth: OnePole,
+    phase: f32,
+    noise: Noise,
+    filter: OnePole,
+}
+
+/// Judder rate. Above the band where a layer steers the rim instead of
+/// shaking it (see the module note on low-frequency layers), and well
+/// clear of the 15 Hz ABS pump and the 25 Hz rev limiter, so the three
+/// cannot be mistaken for one another.
+const WHEEL_LOCK_HZ: f32 = 48.0;
+/// Speed at which a locked wheel is at full strength, in m/s (~54 km/h).
+/// A tyre dragged at walking pace barely judders; the same lock from speed
+/// is the thing a driver needs to be told about.
+const WHEEL_LOCK_FULL_SPEED: f32 = 15.0;
+
+impl WheelLock {
+    pub fn new() -> Self {
+        WheelLock {
+            amount: 0.0,
+            smooth: OnePole::default(),
+            phase: 0.0,
+            noise: Noise::new(0x10C4_ED01),
+            filter: OnePole::default(),
+        }
+    }
+}
+
+impl Default for WheelLock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Effect for WheelLock {
+    fn id(&self) -> EffectId {
+        EffectId::WheelLock
+    }
+
+    fn update(&mut self, tel: &Telemetry, _block_ms: f32) {
+        let speed = (tel.speed.abs() / WHEEL_LOCK_FULL_SPEED).clamp(0.0, 1.0);
+        self.amount = tel.wheel_lock.clamp(0.0, 1.0) * speed;
+    }
+
+    fn render(&mut self, out: &mut [f32], gain: f32) {
+        let a = smoothing_for(25.0);
+        let step = WHEEL_LOCK_HZ / SAMPLE_RATE_HZ;
+        for slot in out.iter_mut() {
+            let level = self.smooth.step(self.amount, a);
+            // A triangle roughened by slow noise: periodic, so it reads as
+            // a tyre skipping rather than as the hiss of wheelspin, but
+            // never the same from one cycle to the next, as a real flat
+            // spot in the making is not.
+            let tri = 1.0 - 4.0 * (self.phase - 0.5).abs();
+            let rough = 0.7 + 1.2 * self.filter.step(self.noise.next(), 0.02);
+            *slot += tri * rough.clamp(0.4, 1.0) * level * 0.8 * gain;
+            self.phase = (self.phase + step).fract();
+        }
+    }
+}
+
+/// Standing water: a splash on the way in, then the drag of running
+/// through it.
+pub struct Water {
+    amount: f32,
+    /// How long the car has been out of the water, in milliseconds.
+    dry_ms: f32,
+    smooth: OnePole,
+    noise: Noise,
+    filter: OnePole,
+    burst: Burst,
+}
+
+/// Speed at which water is at full strength, in m/s (~108 km/h). Higher
+/// than the road's, because water drags harder the faster it is hit.
+const WATER_FULL_SPEED: f32 = 30.0;
+/// Below this speed, in m/s, entering water is a wade, not a splash.
+const WATER_SPLASH_MIN_SPEED: f32 = 5.0;
+/// How long the car must have been dry for the next entry to splash.
+/// Along the shallow edge of a river the wheels leave the water for a few
+/// packets at a time, and that is still one crossing.
+const WATER_SPLASH_REARM_MS: f32 = 300.0;
+
+impl Water {
+    pub fn new() -> Self {
+        Water {
+            amount: 0.0,
+            dry_ms: WATER_SPLASH_REARM_MS,
+            smooth: OnePole::default(),
+            noise: Noise::new(0x0CEA_4321),
+            filter: OnePole::default(),
+            burst: Burst::default(),
+        }
+    }
+}
+
+impl Default for Water {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Effect for Water {
+    fn id(&self) -> EffectId {
+        EffectId::Water
+    }
+
+    fn update(&mut self, tel: &Telemetry, block_ms: f32) {
+        let depth = tel.water.clamp(0.0, 1.0);
+        let speed = tel.speed.abs();
+        if depth > 0.0 {
+            // The splash is the entry, not the water: a ford crossed in
+            // one go is one hit, however many samples it lasts.
+            if self.dry_ms >= WATER_SPLASH_REARM_MS && speed >= WATER_SPLASH_MIN_SPEED {
+                let hit = (speed / WATER_FULL_SPEED).clamp(0.0, 1.0);
+                self.burst.fire(0.3 + 0.5 * hit, 38.0, 60.0, 180.0);
+            }
+            self.dry_ms = 0.0;
+        } else {
+            self.dry_ms = (self.dry_ms + block_ms.max(0.0)).min(WATER_SPLASH_REARM_MS);
+        }
+        self.amount = depth * (speed / WATER_FULL_SPEED).clamp(0.0, 1.0);
+    }
+
+    fn render(&mut self, out: &mut [f32], gain: f32) {
+        // The splash rides in the continuous layer with the drag: both are
+        // the surface, and neither exists with the wheels off the ground.
+        self.burst.render(out, gain);
+        let a = smoothing_for(80.0);
+        for slot in out.iter_mut() {
+            let level = self.smooth.step(self.amount, a);
+            // Darker than the road: water is a heavy, slow surge, where
+            // gravel is a patter.
+            let n = self.filter.step(self.noise.next(), 0.04);
+            *slot += n * level * gain;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // Mixer
 // ---------------------------------------------------------------------
@@ -958,7 +1108,9 @@ impl Mixer {
             Box::new(GearShift::new()),
             Box::new(AbsClick::new()),
             Box::new(TractionLoss::new()),
+            Box::new(WheelLock::new()),
             Box::new(RoadBumps::new()),
+            Box::new(Water::new()),
             Box::new(Airborne::new(depth)),
             Box::new(Collision::new()),
             Box::new(Drs::new()),
@@ -1324,6 +1476,70 @@ mod tests {
     /// renders ~50 ms at a time, so the airborne duck really took about
     /// three seconds to ramp in a game and the rev limiter wanted 7.5
     /// seconds of sustained limit instead of 150 ms, with nothing failing.
+    #[test]
+    fn a_locked_wheel_judders_with_speed_and_not_at_a_crawl() {
+        let locked_at_speed = Telemetry { wheel_lock: 1.0, speed: 30.0, ..Default::default() };
+        let locked_at_a_crawl = Telemetry { wheel_lock: 1.0, speed: 0.0, ..Default::default() };
+        let rolling = Telemetry { wheel_lock: 0.0, speed: 30.0, ..Default::default() };
+
+        for (tel, want_felt) in
+            [(locked_at_speed, true), (locked_at_a_crawl, false), (rolling, false)]
+        {
+            let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::WheelLock, 100));
+            let p = peak(&run(&mut mixer, &tel, 400, 1));
+            assert_eq!(p > 0.02, want_felt, "lock {} speed {} gave {p}", tel.wheel_lock, tel.speed);
+        }
+
+        let mut half = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::WheelLock, 100));
+        let partly = Telemetry { wheel_lock: 0.3, ..locked_at_speed };
+        let mut full = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::WheelLock, 100));
+        assert!(
+            peak(&run(&mut half, &partly, 400, 1)) < peak(&run(&mut full, &locked_at_speed, 400, 1)),
+            "a wheel that is only starting to lock was as strong as a locked one"
+        );
+    }
+
+    #[test]
+    fn water_splashes_once_on_the_way_in_and_drags_while_in_it() {
+        let dry = Telemetry { speed: 30.0, ..Default::default() };
+        let wet = Telemetry { water: 1.0, ..dry };
+
+        let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::Water, 100));
+        assert_eq!(peak(&run(&mut mixer, &dry, 200, 1)), 0.0, "dry road made a sound");
+
+        let entry = peak(&run(&mut mixer, &wet, 150, 1));
+        // Long after the splash has decayed, only the drag is left.
+        run(&mut mixer, &wet, 1000, 1);
+        let wading = peak(&run(&mut mixer, &wet, 1000, 1));
+        assert!(wading > 0.02, "no drag while in the water: {wading}");
+        assert!(entry > wading * 1.5, "no splash on entry: {entry} against {wading}");
+
+        // A wheel clear of the water for a moment is the same crossing.
+        run(&mut mixer, &dry, 100, 1);
+        let back_in = peak(&run(&mut mixer, &wet, 150, 1));
+        assert!(back_in < entry * 0.8, "a second splash in one crossing: {back_in}");
+        // Out for good, the next one splashes again.
+        run(&mut mixer, &dry, 1000, 1);
+        let again = peak(&run(&mut mixer, &wet, 150, 1));
+        assert!(again > wading * 1.5, "no splash on the next crossing: {again}");
+
+        // Standing in it is not driving through it.
+        let mut parked = Mixer::new(DEFAULT_CYLINDERS, 1.0, only(EffectId::Water, 100));
+        let still = Telemetry { water: 1.0, speed: 0.0, ..Default::default() };
+        assert_eq!(peak(&run(&mut parked, &still, 400, 1)), 0.0);
+    }
+
+    #[test]
+    fn water_is_not_felt_with_the_wheels_in_the_air() {
+        let mut gains = only(EffectId::Water, 100);
+        gains.set(EffectId::Airborne, 100);
+        let mut mixer = Mixer::new(DEFAULT_CYLINDERS, 1.0, gains);
+        let aloft = Telemetry { airborne: true, speed: 30.0, ..Default::default() };
+        run(&mut mixer, &aloft, 400, 1); // let the duck ramp in
+        let p = peak(&run(&mut mixer, &Telemetry { water: 1.0, ..aloft }, 400, 1));
+        assert!(p < 0.01, "a puddle was felt in mid-air: {p}");
+    }
+
     #[test]
     fn the_same_wall_time_gives_the_same_result_at_any_block_size() {
         let duck_after = |blocks: usize, block_ms: usize| {

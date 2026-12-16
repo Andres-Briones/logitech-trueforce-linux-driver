@@ -63,4 +63,8 @@ pub struct Telemetry {
     pub impact_g: f32,
     /// DRS (or any push-to-pass equivalent) is open.
     pub drs_active: bool,
+    /// A braked wheel has stopped turning, 0 none .. 1 fully locked.
+    pub wheel_lock: f32,
+    /// Share of the wheels in standing water, 0 none .. 1 all of them.
+    pub water: f32,
 }

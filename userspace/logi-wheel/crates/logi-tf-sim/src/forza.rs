@@ -19,12 +19,14 @@
 //! | 20     | AccelerationX, Y, Z   | f32 x 3 | m/s^2, car's own axes   |
 //! | 68     | NormalizedSuspensionTravel[4] | f32 x 4 | 0 droop .. 1 bump |
 //! | 84     | TireSlipRatio[4]      | f32 x 4 | FL FR RL RR, normalized |
+//! | 132    | WheelInPuddle[4]      | s32 x 4 | nonzero in standing water |
 //! | 148    | SurfaceRumble[4]      | f32 x 4 | FL FR RL RR             |
 //! | 224    | DrivetrainType        | s32     | 0 FWD, 1 RWD, 2 AWD     |
 //! | 256    | Speed                 | f32     | m/s                     |
 //! | 315    | Accel                 | u8      | 0..255                  |
 //! | 316    | Brake                 | u8      | 0..255                  |
 //! | 317    | Clutch                | u8      | 0..255                  |
+//! | 318    | HandBrake             | u8      | 0..255                  |
 //! | 319    | Gear                  | u8      | see [`gear_from_wire`]  |
 //!
 //! The documented fields end at byte 322; byte 323 is padding.
@@ -68,6 +70,8 @@ const OFF_ACCELERATION: usize = 20;
 const OFF_SUSPENSION_TRAVEL: usize = 68;
 /// Four f32, front left, front right, rear left, rear right.
 const OFF_SLIP_RATIO: usize = 84;
+/// Four s32, in the same wheel order.
+const OFF_IN_PUDDLE: usize = 132;
 /// Four f32, in the same wheel order.
 const OFF_SURFACE_RUMBLE: usize = 148;
 const OFF_DRIVETRAIN: usize = 224;
@@ -75,6 +79,7 @@ const OFF_SPEED: usize = 256;
 const OFF_ACCEL: usize = 315;
 const OFF_BRAKE: usize = 316;
 const OFF_CLUTCH: usize = 317;
+const OFF_HANDBRAKE: usize = 318;
 const OFF_GEAR: usize = 319;
 
 /// `DrivetrainType` values, from the vendor's documentation.
@@ -94,6 +99,15 @@ const WIRE_GEAR_REVERSE: u8 = 0;
 /// decoder first did, left the layer at full strength for most of the time
 /// it was audible at all.
 const SLIP_FULL_RATIO: f32 = 4.0;
+
+/// `TireSlipRatio` of a wheel that has stopped turning, as a magnitude.
+/// Stopped wheels read -6.1 to -7.1 at every speed seen.
+const LOCK_FULL_RATIO: f32 = 6.0;
+/// Brake or handbrake travel below this is a resting foot, not braking.
+const LOCK_MIN_PEDAL: f32 = 0.05;
+/// Below this speed, in m/s, the ratio is the quotient of two small
+/// numbers and a stopped wheel is simply a stopped car.
+const LOCK_MIN_SPEED: f32 = 2.0;
 
 /// `NormalizedSuspensionTravel` at or below which a wheel is hanging at
 /// full droop. In the air all four read exactly 0.
@@ -204,6 +218,39 @@ fn driven_wheel_slip(pkt: &[u8], reversing: bool) -> f32 {
     ((worst - 1.0) / (SLIP_FULL_RATIO - 1.0)).clamp(0.0, 1.0)
 }
 
+/// How far the worst wheel is towards locked, 0 turning freely enough to
+/// grip .. 1 stopped.
+///
+/// The same `TireSlipRatio` as [`driven_wheel_slip`], read the other way:
+/// a wheel turning slower than the road. Like slip it starts at the grip
+/// limit, a ratio of -1, and reaches 1 at [`LOCK_FULL_RATIO`]. Any wheel
+/// counts, driven or not.
+///
+/// Only with the brake or the handbrake on. Lifting off in a low gear and
+/// a slide both pass the limit for a moment with neither applied (about
+/// 5 seconds in 27 minutes of the recordings), and those are not a
+/// lock-up. Not in the air either, where a braked wheel stops at once and
+/// means nothing.
+fn wheel_lock(pkt: &[u8], reversing: bool, speed: f32) -> f32 {
+    let braking = pedal(pkt, OFF_BRAKE).max(pedal(pkt, OFF_HANDBRAKE)) >= LOCK_MIN_PEDAL;
+    if !braking || speed.abs() < LOCK_MIN_SPEED || airborne(pkt) {
+        return 0.0;
+    }
+    let dragging = if reversing { 1.0 } else { -1.0 };
+    let ratios = wheels_at(pkt, OFF_SLIP_RATIO);
+    let worst = ratios.iter().fold(0.0f32, |acc, r| acc.max(r * dragging));
+    ((worst - 1.0) / (LOCK_FULL_RATIO - 1.0)).clamp(0.0, 1.0)
+}
+
+/// Share of the wheels in standing water, 0 none .. 1 all four.
+///
+/// Horizon 6 sends a flag per wheel, 0 or 1. Any nonzero value counts, so
+/// a title that sent a depth here instead would still read as wet.
+fn water(pkt: &[u8]) -> f32 {
+    let wet = (0..4).filter(|i| i32_at(pkt, OFF_IN_PUDDLE + i * 4).is_some_and(|v| v != 0));
+    wet.count() as f32 / 4.0
+}
+
 /// Whether all four wheels are hanging at full droop, which is what the
 /// suspension does with no ground under it. Every jump in the recordings
 /// read this way from takeoff to landing, 0.1 to 4.5 seconds, and so did
@@ -285,6 +332,8 @@ pub fn parse(pkt: &[u8]) -> Option<(&'static str, Telemetry)> {
             airborne: airborne(pkt),
             surface_roughness: surface_roughness(pkt),
             impact_g: impact_g(pkt),
+            wheel_lock: wheel_lock(pkt, wire_gear == WIRE_GEAR_REVERSE, speed),
+            water: water(pkt),
             // Data Out has no pit limiter, no ABS or traction lamp and no
             // DRS, so those stay inert.
             ..Default::default()
@@ -517,12 +566,14 @@ mod tests {
         assert_eq!(offset_of("motion"), OFF_ACCELERATION);
         assert_eq!(offset_of("NormalizedSuspensionTravel"), OFF_SUSPENSION_TRAVEL);
         assert_eq!(offset_of("TireSlipRatio"), OFF_SLIP_RATIO);
+        assert_eq!(offset_of("WheelInPuddle"), OFF_IN_PUDDLE);
         assert_eq!(offset_of("SurfaceRumble"), OFF_SURFACE_RUMBLE);
         assert_eq!(offset_of("DrivetrainType"), OFF_DRIVETRAIN);
         assert_eq!(offset_of("Speed"), OFF_SPEED);
         assert_eq!(offset_of("Accel"), OFF_ACCEL);
         assert_eq!(offset_of("Brake"), OFF_BRAKE);
         assert_eq!(offset_of("Clutch"), OFF_CLUTCH);
+        assert_eq!(offset_of("HandBrake"), OFF_HANDBRAKE);
         assert_eq!(offset_of("Gear"), OFF_GEAR);
 
         // The documented fields come to 323 bytes; the packet is 324.
@@ -634,6 +685,77 @@ mod tests {
         put_wheels(&mut pkt, OFF_SLIP_RATIO, [-7.0; 4]);
         let (_, t) = parse(&pkt).unwrap();
         assert_eq!(t.wheel_slip, 0.0);
+    }
+
+    #[test]
+    fn a_wheel_stopped_under_braking_is_a_lock_up() {
+        // One front wheel part of the way there, then stopped, as the
+        // recordings had it; the others still gripping.
+        for (ratio, want) in [(-0.6, 0.0), (-1.0, 0.0), (-3.5, 0.5), (-6.1, 1.0), (-7.1, 1.0)] {
+            let mut pkt = packet(3000.0, 7000.0, 0, 30.0);
+            pkt[OFF_BRAKE] = 140;
+            put_wheels(&mut pkt, OFF_SLIP_RATIO, [ratio, -0.4, -0.5, -0.2]);
+            let (_, t) = parse(&pkt).unwrap();
+            assert!((t.wheel_lock - want).abs() < 1e-6, "ratio {ratio} gave {}", t.wheel_lock);
+        }
+    }
+
+    #[test]
+    fn the_handbrake_locks_wheels_as_well_as_the_pedal_does() {
+        let mut pkt = packet(3000.0, 7000.0, 0, 30.0);
+        pkt[OFF_HANDBRAKE] = 255;
+        put_wheels(&mut pkt, OFF_SLIP_RATIO, [-0.3, -0.3, -7.0, -6.8]);
+        let (_, t) = parse(&pkt).unwrap();
+        assert_eq!(t.wheel_lock, 1.0);
+    }
+
+    #[test]
+    fn a_slow_wheel_is_only_a_lock_up_on_the_ground_under_brakes_at_speed() {
+        let stopped = |change: fn(&mut Vec<u8>)| {
+            let mut pkt = packet(3000.0, 7000.0, 0, 30.0);
+            pkt[OFF_BRAKE] = 255;
+            put_wheels(&mut pkt, OFF_SLIP_RATIO, [-7.0; 4]);
+            change(&mut pkt);
+            parse(&pkt).unwrap().1.wheel_lock
+        };
+        assert_eq!(stopped(|_| {}), 1.0);
+        // Engine braking in a low gear, or a slide.
+        assert_eq!(stopped(|pkt| pkt[OFF_BRAKE] = 0), 0.0, "no brake applied");
+        assert_eq!(stopped(|pkt| put_wheels(pkt, OFF_SUSPENSION_TRAVEL, [0.0; 4])), 0.0, "in the air");
+        assert_eq!(stopped(|pkt| put_f32(pkt, OFF_SPEED, 0.5)), 0.0, "at a standstill");
+        // Wheelspin against the brake is the other effect's.
+        assert_eq!(stopped(|pkt| put_wheels(pkt, OFF_SLIP_RATIO, [9.0; 4])), 0.0, "spinning");
+    }
+
+    #[test]
+    fn in_reverse_a_locked_wheel_reads_positive() {
+        let mut pkt = packet(3000.0, 7000.0, 0, -8.0);
+        pkt[OFF_GEAR] = WIRE_GEAR_REVERSE;
+        pkt[OFF_BRAKE] = 255;
+        put_wheels(&mut pkt, OFF_SLIP_RATIO, [7.0; 4]);
+        assert_eq!(parse(&pkt).unwrap().1.wheel_lock, 1.0);
+
+        put_wheels(&mut pkt, OFF_SLIP_RATIO, [-7.0; 4]);
+        assert_eq!(parse(&pkt).unwrap().1.wheel_lock, 0.0);
+    }
+
+    #[test]
+    fn water_is_the_share_of_wheels_standing_in_it() {
+        let mut pkt = packet(3000.0, 7000.0, 100, 20.0);
+        assert_eq!(parse(&pkt).unwrap().1.water, 0.0);
+
+        put_i32(&mut pkt, OFF_IN_PUDDLE, 1);
+        put_i32(&mut pkt, OFF_IN_PUDDLE + 8, 1);
+        assert_eq!(parse(&pkt).unwrap().1.water, 0.5);
+
+        for wheel in 0..4 {
+            put_i32(&mut pkt, OFF_IN_PUDDLE + wheel * 4, 1);
+        }
+        assert_eq!(parse(&pkt).unwrap().1.water, 1.0);
+
+        // A depth rather than a flag, as other Forza titles document it.
+        put_wheels(&mut pkt, OFF_IN_PUDDLE, [0.25, 0.0, 0.0, 0.0]);
+        assert_eq!(parse(&pkt).unwrap().1.water, 0.25);
     }
 
     #[test]

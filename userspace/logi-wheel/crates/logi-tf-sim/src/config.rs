@@ -19,12 +19,12 @@
 //!   leaves a direct-drive wheel unreachable on a rig with both
 //! - `leds` (0/1): drive the wheel's rev display from telemetry RPM
 //! - `effects` (0/1): the haptic layers beyond the engine note (limiters,
-//!   shifts, ABS, traction, surface, impacts). Off leaves only the engine,
+//!   shifts, ABS, traction, lock-ups, surface, water, impacts). Off leaves only the engine,
 //!   which is what this daemon emitted before they existed.
 //! - `effect_<name>` (0-100): gain for one layer, where `<name>` is one of
 //!   `engine`, `rev_limiter`, `pit_limiter`, `gear_shift`, `abs`,
-//!   `traction_loss`, `road_bumps`, `airborne`, `collision`, `drs`. 0
-//!   silences that layer alone. `effect_airborne` is a depth rather than a
+//!   `traction_loss`, `wheel_lock`, `road_bumps`, `water`, `airborne`,
+//!   `collision`, `drs`. 0 silences that layer alone. `effect_airborne` is a depth rather than a
 //!   level: it sets how far the road is quieted with the wheels off the
 //!   ground. See [`crate::effects`].
 //! - `port.codemasters` (also serves modern F1 and EA Sports WRC),
@@ -133,7 +133,7 @@ pub struct Config {
     /// Off is the pre-effects behaviour: engine only. It exists because the
     /// effects layer changes what a wheel feels like mid-corner, and anyone
     /// who does not want that should be able to say so in one line rather
-    /// than by zeroing ten gains.
+    /// than by zeroing every gain.
     pub effects: bool,
     /// Per-layer gain; see [`crate::effects::EffectGains`].
     pub effect_gains: crate::effects::EffectGains,

@@ -6032,7 +6032,7 @@ mod tests {
         use crossterm::event::KeyCode;
         let mut a = tf_setup_app();
         enter_setup(&mut a, SetupSection::SimTf);
-        assert!(!a.tf_effects_open, "ten layers stay folded until asked for");
+        assert!(!a.tf_effects_open, "the layers stay folded until asked for");
         a.on_key(KeyCode::Char('l'));
         assert!(a.tf_effects_open);
         assert_eq!(a.tf_selected_effect().key, "engine");
