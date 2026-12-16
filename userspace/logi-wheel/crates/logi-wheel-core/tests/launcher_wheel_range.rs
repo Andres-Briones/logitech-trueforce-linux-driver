@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! A `range=` line in games.conf sets the wheel's rotation for one game,
+//! A `range=`, `pedals=` or `centering=` line in games.conf sets the wheel
+//! for one game,
 //! and the launcher has to be able to put back what was there. The
 //! function that writes the attribute is run here under bash against
 //! plain files standing in for sysfs: what it prints is the only record
@@ -11,13 +12,13 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-fn set_wheel_range(value: &str, attrs: &[&Path]) -> String {
+fn set_wheel_attr(value: &str, attrs: &[&Path]) -> String {
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tools/logi-launch.sh");
     let mut cmd = Command::new("bash");
     cmd.arg("-c")
         .arg(format!(
-            "source <(sed -n '/^set_wheel_range()/,/^}}/p' '{}'); set_wheel_range \"$@\"",
+            "source <(sed -n '/^set_wheel_attr()/,/^}}/p' '{}'); set_wheel_attr \"$@\"",
             script.display()
         ))
         .arg("_")
@@ -39,7 +40,7 @@ fn the_rotation_is_written_and_the_old_one_reported() {
     fs::write(&dd, "1080\n").unwrap();
     fs::write(&same, "270\n").unwrap();
 
-    let printed = set_wheel_range("270", &[&g923, &missing, &dd, &same]);
+    let printed = set_wheel_attr("270", &[&g923, &missing, &dd, &same]);
 
     assert_eq!(fs::read_to_string(&g923).unwrap().trim(), "270");
     assert_eq!(fs::read_to_string(&dd).unwrap().trim(), "270");

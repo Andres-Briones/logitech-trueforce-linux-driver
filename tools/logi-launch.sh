@@ -122,10 +122,10 @@ native_marker_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9._\n-' '-'; }
 # pid is this wrapper's, so a marker that outlives it stops counting.
 audio_marker_name() { printf 'audio.%s' "$1"; }
 
-# Set the wheel's rotation for this session: write VALUE to each attribute
+# Set a wheel setting for this session: write VALUE to each attribute
 # given that exists and differs, and print "attribute old-value" for each
 # one changed, which is what the exit cleanup needs to put it back.
-set_wheel_range() {
+set_wheel_attr() {
 	local want=$1 attr old
 	shift
 	for attr in "$@"; do
@@ -268,8 +268,12 @@ want_texture=$(plan_get texture)
 # of the game's own sound through the wheel instead. Only a games.conf
 # line asks for it.
 want_audio=$(plan_get audio)
-# Wheel rotation in degrees for this game only; see set_wheel_range.
+# Wheel rotation in degrees for this game only; see set_wheel_attr.
 want_range=$(plan_get range)
+# Pedals on one axis, and the wheel's own centring spring, for this game
+# only; see where they are applied.
+want_pedals=$(plan_get pedals)
+want_centering=$(plan_get centering)
 # How the rev strip is mapped while the texture merge drives it: the
 # bridge's own default is the full bar, so only `shift` needs acting on
 # (LOGI_REV_MODE=shift in the bridge's environment, below). The app
@@ -292,7 +296,7 @@ fi
 # is streaming, and withholding it would leave every UDP-telemetry title
 # unserved (`LaunchPlan::unknown`). This line said 0 while the code did 1,
 # so the log contradicted the behaviour for exactly those games.
-say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} range=${want_range:-unchanged} texture=${want_texture:-none} revleds=$revleds_note"
+say "plan: wheel=$(plan_get wheel) game=$(plan_get game) hidraw=${want_hidraw:-unset} ffb=${want_ffb:-native} relay=${want_relay:-none} tfsim=${want_tfsim:-1} audio=${want_audio:-0} range=${want_range:-unchanged} pedals=${want_pedals:-unchanged} centering=${want_centering:-unchanged} texture=${want_texture:-none} revleds=$revleds_note"
 
 # TrueForce in an SDK title needs the game to reach the wheel's raw HID
 # interface. Set here so nobody has to remember it, and NEVER guessed: on a
@@ -836,18 +840,57 @@ fi
 # put back when the game exits, so the wheel's own setting stays the
 # default for every game without a line. Both spellings of the attribute:
 # `range` on the G923, `wheel_range` on the direct-drive wheels.
-range_restore=""
+wheel_restore=""
 case "${want_range:-}" in
 	'') ;;
 	*[!0-9]*) say "range=$want_range in games.conf is not a number of degrees; rotation left alone" ;;
 	*)
-		range_restore=$(set_wheel_range "$want_range" \
+		wheel_restore=$(set_wheel_attr "$want_range" \
 			/sys/bus/hid/drivers/logitech-dd/*/range \
 			/sys/bus/hid/drivers/logitech-dd/*/wheel_range)
-		if [ -n "$range_restore" ]; then
-			say "rotation set to $want_range degrees for this session (was: $(printf '%s' "$range_restore" | awk '{print $2}' | tr '\n' ' '))"
+		if [ -n "$wheel_restore" ]; then
+			say "rotation set to $want_range degrees for this session (was: $(printf '%s' "$wheel_restore" | awk '{print $2}' | tr '\n' ' '))"
 		else
 			say "rotation: nothing to change for range=$want_range (already set, or no writable wheel attribute)"
+		fi
+		;;
+esac
+
+# The same for the pedals and the centring spring. A game that reads each
+# pedal as a stick axis sees a released pedal as the stick held hard over
+# (TrackMania: the brake accelerates and half the throttle's travel
+# brakes), and wants the two on one axis that rests in the middle. And a
+# game that sends rumble but never a spring leaves the rim limp, so the
+# wheel's own spring stands in for it, as a percentage of its full strength.
+case "${want_pedals:-}" in
+	'') ;;
+	combined)
+		changed=$(set_wheel_attr 1 \
+			/sys/bus/hid/drivers/logitech-dd/*/combine_pedals \
+			/sys/bus/hid/drivers/logitech-dd/*/wheel_combined_pedals)
+		if [ -n "$changed" ]; then
+			wheel_restore="${wheel_restore:+$wheel_restore
+}$changed"
+			say "pedals combined on one axis for this session"
+		else
+			say "pedals: nothing to change for pedals=combined (already set, or no writable wheel attribute)"
+		fi
+		;;
+	*) say "pedals=$want_pedals in games.conf is not understood (only: combined); pedals left alone" ;;
+esac
+case "${want_centering:-}" in
+	'') ;;
+	*[!0-9]*) say "centering=$want_centering in games.conf is not a percentage; centring spring left alone" ;;
+	*)
+		[ "$want_centering" -gt 100 ] && want_centering=100
+		changed=$(set_wheel_attr $((want_centering * 65535 / 100)) \
+			/sys/bus/hid/drivers/logitech-dd/*/autocenter)
+		if [ -n "$changed" ]; then
+			wheel_restore="${wheel_restore:+$wheel_restore
+}$changed"
+			say "centring spring at $want_centering% for this session"
+		else
+			say "centring spring: nothing to change for centering=$want_centering (already set, or no writable wheel attribute)"
 		fi
 		;;
 esac
@@ -1259,16 +1302,16 @@ fi
 if [ -n "$rpm_bridge_pid" ] || [ -n "$merge_attrs" ] || \
    [ -n "$hidraw_granted" ] || [ -n "$helper_group_pid" ] || \
    [ -n "$tfsim_child_pid" ] || [ -n "$audio_marker" ] || \
-   [ -n "$range_restore" ]; then
+   [ -n "$wheel_restore" ]; then
 	session_cleanup() {
 		[ -n "$native_marker" ] && rm -f "$native_marker" 2>/dev/null
 		[ -n "$audio_marker" ] && rm -f "$audio_marker" 2>/dev/null
-		if [ -n "$range_restore" ]; then
+		if [ -n "$wheel_restore" ]; then
 			while read -r attr old; do
 				[ -n "$attr" ] && [ -w "$attr" ] && echo "$old" > "$attr" 2>/dev/null && \
-					say "rotation back to $old degrees ($attr)"
+					say "wheel setting back to $old ($attr)"
 			done <<-RANGES
-			$range_restore
+			$wheel_restore
 			RANGES
 		fi
 		[ -n "$rpm_bridge_pid" ] && kill "$rpm_bridge_pid" 2>/dev/null
